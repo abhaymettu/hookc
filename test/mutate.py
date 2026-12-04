@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (C48)."""
+"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (C48, C95)."""
 import os
 import shutil
 import subprocess
@@ -39,13 +39,44 @@ MUTANTS = [
     ("bench", "bench.c", "if (what) {", "if (0 && what) {"),
     ("bench", "bench.c", 'if (r->timed_out) snprintf(buf, cap, "timed out");\n    else if (r->sig)',
      "if (0) {}\n    else if (0)"),
+    ("dispatch", "hookc.c", "if (argc >= 2 && !dd) {", "if (argc >= 2) {"),
+    ("guard", "compact.c", "if (word_at(s, n, i, *g)) return 1;", "if (0 && word_at(s, n, i, *g)) return 1;"),
+    ("guard", "compact.c", "if (q[-1] == '.' || q[-1] == '/') return 1;", "if (q[-1] == '/') return 1;"),
+    ("guard", "compact.c", "return guarded ? C_NONE : c;", "return c;"),
+    ("escapes", "compact.c", "if (j < n && b[j] >= 0x40 && b[j] <= 0x7E) end = j + 1;",
+     "if (j < n && b[j] >= 0x40 && b[j] <= 0x7E) end = j;"),
+    ("escapes", "compact.c", "if (b[j] == 0x07) {", "if (0) {"),
+    ("cr-pieces", "compact.c", "if (pieces && has_guard_raw(s + last_a, last_n)) push(L, s + last_a, last_n, NULL);",
+     "if (0) push(L, s + last_a, last_n, NULL);"),
+    ("runs", "compact.c", '"[... %zu similar lines collapsed ...]", run - 2);', '"[... %zu similar lines collapsed ...]", run - 3);'),
+    ("runs", "compact.c", "if (count < 4) {", "if (count < 1) {"),
+    ("fail-open", "compact.c", "if (more || len > MAX_STDIN || memchr(buf, '\\0', len) || !utf8_valid(buf, len)) {",
+     "if (more || len > MAX_STDIN) {"),
+    ("fail-open", "compact.c", 'if (json_member(root, "tool_name", &tool) != 1 || !jstr_eq(tool, "Bash")) goto out;', ""),
+    ("hook-shape", "compact.c", 'int f = key_is(m, "stdout") ? 0 : key_is(m, "stderr") ? 1 : -1;',
+     'int f = key_is(m, "stdout") ? 0 : -1;'),
+    ("patterns", "audit.c", "m->end = p + 8;", "m->end = p + 5;"),
+    ("patterns", "audit.c", "if (d - e >= 2) {", "if (d - e >= 6) {"),
+    ("patterns", "audit.c", "m->end = nl ? (size_t)(nl - s) : n;", "m->end = p + 3;"),
+    ("lcp", "audit.c", "while (L < m && prev.c.p[L] == cur.c.p[L]) L++;", "while (L + 1 < m && prev.c.p[L] == cur.c.p[L]) L++;"),
+    ("lcp", "audit.c", 'json_emit(&r->c, v, "cache_control");', "json_emit(&r->c, v, NULL);"),
+    ("lcp", "audit.c", "int model_change = prev.model && cur.model && strcmp(prev.model, cur.model) != 0;",
+     "int model_change = 0;"),
+    ("lcp", "audit.c", 'cause = re ? "tool-reorder" : "tool-change";', 'cause = re ? "tool-change" : "tool-reorder";'),
+    ("cost", "audit.c", "t.actual += o->price.read * (double)L + o->price.write * (double)(cn - L);",
+     "t.actual += o->price.write * (double)L + o->price.read * (double)(cn - L);"),
+    ("refusal", "audit.c", "if (t < 0 || (t == 1 && tools->type != J_ARR)) goto out;", "if (t < 0) goto out;"),
+    ("refusal", "audit.c", "return rc == 1;", "return rc;"),
+    ("refusal", "audit.c",
+     "} else if (text.n > MAX_STDIN || (text.n && (memchr(text.p, '\\0', text.n) || !utf8_valid(text.p, text.n)))) {",
+     "} else if (text.n > MAX_STDIN || (text.n && (!utf8_valid(text.p, text.n)))) {"),
 ]
 
 
 def build(src, out):
     common = [os.path.join(src, f) for f in ("json.c", "config.c", "settings.c")]
-    for prog, main, libs in (("hookc", "hookc.c", []), ("hook-bench", "bench.c", ["-lm"])):
-        cmd = ["cc"] + FLAGS + ["-o", os.path.join(out, prog), os.path.join(src, main)] + common + libs
+    for prog, mains in (("hookc", ("hookc.c", "compact.c", "audit.c")), ("hook-bench", ("bench.c",))):
+        cmd = ["cc"] + FLAGS + ["-o", os.path.join(out, prog)] + [os.path.join(src, m) for m in mains] + common + ["-lm"]
         subprocess.run(cmd, check=True, capture_output=True)
 
 
@@ -66,8 +97,10 @@ def main():
                 return 2
             open(path, "w").write(text.replace(orig, mutated))
             build(src, tmp)
+            # compact.c and audit.c are reached only by their subcommands, so their mutants run the layer steps.
+            steps = ["--steps", "layers"] if fname in ("compact.c", "audit.c") else []
             p = subprocess.run([sys.executable, os.path.join(ROOT, "test", "run_tests.py"), "--bin", tmp,
-                                "--fail-fast", "--no-latency"], capture_output=True, text=True)
+                                "--fail-fast", "--no-latency"] + steps, capture_output=True, text=True)
             dead = p.returncode != 0
             killed += dead
             first = next((l for l in p.stdout.splitlines() if l.startswith("FAIL")), "survived")
