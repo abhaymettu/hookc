@@ -1,0 +1,5 @@
+[guard]
+event = "PreToolUse"
+tools = ["Bash"]
+field = "command"
+contains = ["rm -rf"]

@@ -1,12 +1,48 @@
 #include "json.h"
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* A tree lives in one arena: the root is the first allocation of the first chunk, and json_free frees the chunks. */
+typedef struct chunk {
+    struct chunk *next;
+    size_t used, cap;
+    union {
+        long double ld;
+        void *vp;
+        long long ll;
+    } data[];
+} chunk;
 
 typedef struct {
     const unsigned char *p, *end;
     int depth;
+    chunk *head; /* first chunk (holds the root) */
+    chunk *cur;  /* chunk being filled */
 } parser;
+
+#define ALIGN sizeof(((chunk *)0)->data[0])
+
+static void *arena_alloc(parser *ps, size_t n, int zero) {
+    n = (n + ALIGN - 1) / ALIGN * ALIGN;
+    chunk *c = ps->cur;
+    if (!c || c->cap - c->used < n) {
+        size_t cap = c ? c->cap * 2 : 16384;
+        if (cap > (1u << 20)) cap = 1u << 20;
+        if (cap < n) cap = n;
+        chunk *nc = malloc(offsetof(chunk, data) + cap);
+        if (!nc) return NULL;
+        nc->next = NULL, nc->used = 0, nc->cap = cap;
+        if (c) c->next = nc;
+        else ps->head = nc;
+        ps->cur = c = nc;
+    }
+    void *p = (char *)c->data + c->used;
+    c->used += n;
+    if (zero) memset(p, 0, n);
+    return p;
+}
 
 static void skip_ws(parser *ps) {
     while (ps->p < ps->end && (*ps->p == ' ' || *ps->p == '\t' || *ps->p == '\n' || *ps->p == '\r')) ps->p++;
@@ -18,7 +54,9 @@ static int valid_utf8(const unsigned char *s, size_t n) {
     while (i < n) {
         unsigned char c = s[i];
         if (c < 0x80) {
-            i++;
+            unsigned long long w;
+            while (i + 8 <= n && (memcpy(&w, s + i, 8), !(w & 0x8080808080808080ULL))) i += 8;
+            if (i < n && s[i] < 0x80) i++;
             continue;
         }
         size_t need;
@@ -83,7 +121,7 @@ static int parse_string(parser *ps, char **out, size_t *outlen) {
     const unsigned char *q = ++ps->p;
     while (q < ps->end && *q != '"') q += (*q == '\\' && q + 1 < ps->end) ? 2 : 1;
     if (q >= ps->end) return -1;
-    char *o = malloc((size_t)(q - ps->p) + 1);
+    char *o = arena_alloc(ps, (size_t)(q - ps->p) + 1, 0);
     if (!o) return -1;
     size_t n = 0;
     const unsigned char *p = ps->p;
@@ -128,7 +166,6 @@ static int parse_string(parser *ps, char **out, size_t *outlen) {
     *outlen = n;
     return 0;
 fail:
-    free(o);
     return -1;
 }
 
@@ -153,7 +190,7 @@ static int parse_number(parser *ps, jnode *n) {
         while (p < ps->end && is_digit(*p)) p++;
     }
     size_t len = (size_t)(p - s);
-    n->str = malloc(len + 1);
+    n->str = arena_alloc(ps, len + 1, 0);
     if (!n->str) return -1;
     memcpy(n->str, s, len);
     n->str[len] = '\0';
@@ -185,7 +222,7 @@ static int parse_container(parser *ps, jnode *n, int is_obj) {
     }
     jnode **tail = &n->child;
     for (;;) {
-        jnode *kid = calloc(1, sizeof(*kid));
+        jnode *kid = arena_alloc(ps, sizeof(*kid), 1);
         if (!kid) return -1;
         *tail = kid;
         tail = &kid->next;
@@ -232,8 +269,8 @@ int json_parse(const char *buf, size_t len, jnode **out) {
     const unsigned char *b = (const unsigned char *)buf;
     if (!valid_utf8(b, len)) return -1;
     if (len >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) return -1;
-    parser ps = {b, b + len, 0};
-    jnode *root = calloc(1, sizeof(*root));
+    parser ps = {b, b + len, 0, NULL, NULL};
+    jnode *root = arena_alloc(&ps, sizeof(*root), 1);
     if (!root) return -1;
     if (parse_value(&ps, root) != 0) {
         json_free(root);
@@ -248,14 +285,13 @@ int json_parse(const char *buf, size_t len, jnode **out) {
     return 0;
 }
 
-void json_free(jnode *n) {
-    while (n) {
-        jnode *next = n->next;
-        json_free(n->child);
-        free(n->str);
-        free(n->key);
-        free(n);
-        n = next;
+void json_free(jnode *root) {
+    if (!root) return;
+    chunk *c = (chunk *)(void *)((char *)root - offsetof(chunk, data));
+    while (c) {
+        chunk *next = c->next;
+        free(c);
+        c = next;
     }
 }
 
@@ -293,4 +329,96 @@ int json_has_dup_keys(const jnode *obj) {
     for (i = 1; i < n && !dup; i++) dup = key_cmp(&v[i - 1], &v[i]) == 0;
     free(v);
     return dup;
+}
+
+int utf8_valid(const char *s, size_t n) { return valid_utf8((const unsigned char *)s, n); }
+
+void jb_put(jbuf *b, const void *s, size_t n) {
+    if (b->oom || n == 0) return;
+    if (n > b->cap - b->n) {
+        size_t cap = b->cap ? b->cap : 4096;
+        while (n > cap - b->n) {
+            if (cap > (size_t)-1 / 2) {
+                b->oom = 1;
+                return;
+            }
+            cap *= 2;
+        }
+        char *p = realloc(b->p, cap);
+        if (!p) {
+            b->oom = 1;
+            return;
+        }
+        b->p = p;
+        b->cap = cap;
+    }
+    memcpy(b->p + b->n, s, n);
+    b->n += n;
+}
+
+void jb_putc(jbuf *b, char c) { jb_put(b, &c, 1); }
+
+void jb_free(jbuf *b) {
+    free(b->p);
+    b->p = NULL;
+    b->n = b->cap = 0;
+    b->oom = 0;
+}
+
+void json_emit_string(jbuf *b, const char *s, size_t n) {
+    static const char hex[] = "0123456789abcdef";
+    jb_putc(b, '"');
+    size_t run = 0; /* bytes copied as they are, flushed in one put */
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i];
+        if (c >= 0x20 && c != '"' && c != '\\') {
+            run++;
+            continue;
+        }
+        jb_put(b, s + i - run, run);
+        run = 0;
+        char esc[6] = {'\\', 0, 0, 0, 0, 0};
+        size_t k = 2;
+        switch (c) {
+            case '"': esc[1] = '"'; break;
+            case '\\': esc[1] = '\\'; break;
+            case '\b': esc[1] = 'b'; break;
+            case '\f': esc[1] = 'f'; break;
+            case '\n': esc[1] = 'n'; break;
+            case '\r': esc[1] = 'r'; break;
+            case '\t': esc[1] = 't'; break;
+            default:
+                esc[1] = 'u', esc[2] = '0', esc[3] = '0', esc[4] = hex[c >> 4], esc[5] = hex[c & 15];
+                k = 6;
+        }
+        jb_put(b, esc, k);
+    }
+    jb_put(b, s + n - run, run);
+    jb_putc(b, '"');
+}
+
+void json_emit(jbuf *b, const jnode *n, const char *skip) {
+    switch (n->type) {
+        case J_NULL: jb_put(b, "null", 4); return;
+        case J_FALSE: jb_put(b, "false", 5); return;
+        case J_TRUE: jb_put(b, "true", 4); return;
+        case J_NUM: jb_put(b, n->str, n->len); return;
+        case J_STR: json_emit_string(b, n->str, n->len); return;
+        case J_ARR:
+        case J_OBJ: {
+            int obj = n->type == J_OBJ, first = 1;
+            jb_putc(b, obj ? '{' : '[');
+            for (const jnode *k = n->child; k; k = k->next) {
+                if (obj && skip && k->keylen == strlen(skip) && memcmp(k->key, skip, k->keylen) == 0) continue;
+                if (!first) jb_putc(b, ',');
+                first = 0;
+                if (obj) {
+                    json_emit_string(b, k->key, k->keylen);
+                    jb_putc(b, ':');
+                }
+                json_emit(b, k, skip);
+            }
+            jb_putc(b, obj ? '}' : ']');
+        }
+    }
 }

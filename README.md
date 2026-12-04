@@ -1,6 +1,10 @@
 # hookc
 
-A native gate for Claude Code hooks. Your Python or Node hook runs only when a call could concern it; every other call exits in about 1 ms.
+Native tools for the path between a coding agent and its model. One C99 binary, libc only.
+
+- The gate: your Python or Node hook runs only when a call could concern it; every other call exits in under 2 ms.
+- `hookc compact` shortens build, test and diff output before the model reads it, and keeps every failure line.
+- `hookc prefix-audit` finds what breaks prompt-cache reuse in instruction files and request logs, and prices it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.svg">
@@ -9,14 +13,39 @@ A native gate for Claude Code hooks. Your Python or Node hook runs only when a c
 
 ## Measured
 
-`hook-bench --wrap -n 50`: a Python `PreToolUse(Bash)` guard on no-match Bash calls, wall time including `sh -c`.
+`make bench`: 200 runs per row (40 per log in the 12-log suite), wall time including process spawn. Linux: 8 vCPU AMD EPYC VPS. macOS: M4 Pro. Inputs come from a seeded generator, so every byte count is identical on both machines. Full tables: [`benchmarks/`](benchmarks/).
 
-| Machine | Direct p50 | hookc p50 | hookc p95 | Speedup |
-| --- | --- | --- | --- | --- |
-| Linux, 8 vCPU VPS, Python 3.12 | 36.0 ms | 2.9 ms | 4.2 ms | 12x |
-| macOS, M4 Pro, Python 3.15 | 21.6 ms | 4.3 ms | 4.7 ms | 5x |
+Gate, a no-match `PreToolUse(Bash)` guard:
 
-A heavier hook (imports, a venv, Node) saves more; hookc's own cost stays the same.
+| Hook | Linux p50 | macOS p50 |
+| --- | --- | --- |
+| Python | 29.0 ms | 19.7 ms |
+| Node | 45.1 ms | 49.8 ms |
+| Bash | 4.2 ms | 3.6 ms |
+| hookc in front of the Python hook | 1.1 ms | 1.7 ms |
+
+Compactor, generated logs with planted failure lines:
+
+| Log | Bytes in | Bytes out | Failure lines kept | Linux p50 | macOS p50 |
+| --- | --- | --- | --- | --- | --- |
+| pytest | 133,763 | 1,356 | 9 of 9 | 1.9 ms | 2.1 ms |
+| cargo test | 81,900 | 1,191 | 11 of 11 | 1.7 ms | 1.9 ms |
+| jest | 101,016 | 737 | 7 of 7 | 1.9 ms | 2.0 ms |
+| make | 57,794 | 1,997 | 6 of 6 | 1.4 ms | 2.0 ms |
+| git diff with a lockfile | 281,507 | 1,164 | 13 of 13 | 2.2 ms | 1.9 ms |
+| 1 MiB mixed | 1,123,827 | 15,845 | 99 of 99 | 12.0 ms | 4.6 ms |
+| 12 logs, one failure at line 3,000 of 5,000 | 2,212,912 | 3,144 | 12 of 12 | 3.1 ms | 2.2 ms |
+
+Prefix audit, one 20-request session logged four ways:
+
+| Session | Prefix reuse | Uncached input | Input cost, Anthropic prices |
+| --- | --- | --- | --- |
+| Stable prefix | 1.00 | 1.0x ideal | 1.00x ideal |
+| Timestamp in the system prompt | 0.38 | 9.4x | 4.70x |
+| Tool list reordered each turn | 0.00 | 14.5x | 6.98x |
+| Instructions prepended to the first message | 0.62 | 6.2x | 3.28x |
+
+An audit of a 0.6 MB trace takes 5.1 to 5.7 ms on Linux and 3.0 to 3.4 ms on macOS.
 
 ## Install
 
@@ -25,7 +54,7 @@ git clone https://github.com/abhaymettu/hookc && cd hookc
 make && make install PREFIX=~/.local     # hookc and hook-bench, libc only
 ```
 
-## Use
+## Gate a hook
 
 1. See what your hooks cost now:
 
@@ -64,7 +93,66 @@ make && make install PREFIX=~/.local     # hookc and hook-bench, libc only
    hook-bench --wrap      # MISMATCH if any output differs through hookc
    ```
 
-## How it decides
+## Compact tool output
+
+As a pipe:
+
+```sh
+cargo test 2>&1 | hookc compact
+```
+
+```text
+running 1500 tests
+test encode::tests::retry_index_0 ... ok
+[... 998 similar lines collapsed ...]
+test encode::tests::render_split_999 ... ok
+test parser::tests::nested_depth_limit ... FAILED
+test retry::tests::render_store_1001 ... ok
+[... 497 similar lines collapsed ...]
+test batch::tests::decode_merge_1499 ... ok
+```
+
+The panic, its `src/parser.rs:212:9` location and the assertion diff that follow are kept verbatim.
+
+As a Claude Code `PostToolUse` hook on `Bash`, so the model reads the short form:
+
+```json
+{ "matcher": "Bash", "hooks": [{ "type": "command", "command": "/home/you/.local/bin/hookc compact --hook" }] }
+```
+
+It removes two kinds of line: copies of an identical line, and pass-shaped lines of a known tool (`Compiling x`, `test a ... ok`, `t.py::t PASSED`). Each removal is counted in a marker. A line holding an error word (`error`, `fail`, `panic`, `assert`, 32 more) or a `file:line` location is never removed unless an identical copy stays. ANSI escapes go; `\r` progress redraws keep their last frame. Lockfile and minified hunks in a diff collapse to one counted line. `--mode pytest|cargo|jest|make|diff` narrows the rules; the default `auto` applies them all.
+
+Input over 4 MiB, not UTF-8, or holding a NUL passes through byte for byte. The hook prints nothing, so the model sees the original output, on any payload it cannot read exactly.
+
+## Audit prompt-cache prefixes
+
+A provider reuses a cached prompt up to the first byte that differs from the last request. A timestamp near the top re-bills everything after it, every turn.
+
+```sh
+hookc prefix-audit CLAUDE.md
+```
+
+```text
+CLAUDE.md: 1 volatile span; prefix stable for the first 33 of 4655 bytes
+  3:17  timestamp  2026-12-03T23:13:05
+```
+
+Instruction files are scanned for timestamps, UUIDs, Unix epochs, PIDs, random `/tmp` paths and `git status` lines. A request log (JSONL, one Anthropic, OpenAI or Gemini request body per line, as an API proxy records it) gets the turn, byte offset, segment and cause of every invalidation:
+
+```sh
+hookc prefix-audit --pricing anthropic requests.jsonl
+```
+
+```text
+requests.jsonl: 20 requests, 19 prefix invalidations
+  turn 2  offset 11222  system  system-edit (timestamp)  lost 7548 bytes
+  ...
+reuse 0.380 of an append-only ideal; uncached 388662 bytes (~97165 tokens) vs 41414 ideal; cost 4.704x ideal (anthropic: read 0.10, write 1.25)
+```
+
+Causes: `system-edit`, `tool-reorder`, `tool-change`, `history-edit`, `model-change`. Presets `anthropic`, `openai`, `gemini`, or `--read R --write W`; the formulas are in [`DESIGN.md`](DESIGN.md#traces-a-request-sequence). `--json` for scripts. `--check FILE` runs as a `SessionStart` hook: it warns on a volatile span and never blocks. No API call is made.
+
+## How the gate decides
 
 hookc exits 0 only when it is certain no trigger matched. It runs your hook when:
 
@@ -81,12 +169,19 @@ hookc is correct for a hook that does nothing (exit 0, no output) on every call 
 
 ## Tests
 
-`make test` runs 290 synthetic payloads through four reference hooks, directly and through hookc: exit code, stdout and stderr must be byte-identical on all 1,160 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order, so a fast result cannot come from skipping a hook that should run. `make asan` repeats the suite under ASan and UBSan; `make mutate` applies 21 mutants and requires every one to fail the suite.
+`make test` runs 3,454 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
+
+- Gate: 291 payloads through four reference hooks, directly and through hookc; exit code, stdout and stderr byte-identical on all 1,164 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order.
+- Compactor and audit: byte-identical output to independent Python models written from `DESIGN.md`, on every generated log, adversarial case and mode, and every trace under five pricings.
+- Every planted failure line survives, and every recall run removes lines, so recall on untouched output cannot pass.
+
+`make asan` repeats the suite under ASan and UBSan. `make mutate` applies 44 mutants to the C source and requires every one to fail the suite.
 
 ## Limits
 
 - Triggers are substrings and POSIX extended regexes, matched as bytes. `\b` and `\s` are not portable; use `[[:space:]]`.
 - Gated events: `PreToolUse`, `PostToolUse`, `UserPromptSubmit`. Others always run the hook.
+- The audit counts bytes, not tokens; both ratios are independent of the conversion. Real caches also need a minimum prefix length and reuse in blocks, so its reuse is an upper bound.
 - macOS and Linux. No Windows.
 
 ## Related

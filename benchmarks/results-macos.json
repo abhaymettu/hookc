@@ -1,0 +1,205 @@
+{
+  "machine": {
+    "os": "macos",
+    "platform": "macOS-26.5.2-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpus": 12,
+    "python": "3.15.2",
+    "node": "v26.13.0",
+    "cc": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "hookc": "hookc 0.2.0"
+  },
+  "runs": 200,
+  "dispatch": {
+    "python": {
+      "p50_ms": 19.704,
+      "p95_ms": 21.556,
+      "p99_ms": 22.722,
+      "peak_rss_mib": 15.17,
+      "exit_codes": [
+        0
+      ],
+      "speedup_vs_hookc": 11.6
+    },
+    "node": {
+      "p50_ms": 49.784,
+      "p95_ms": 53.408,
+      "p99_ms": 54.477,
+      "peak_rss_mib": 40.97,
+      "exit_codes": [
+        0
+      ],
+      "speedup_vs_hookc": 29.3
+    },
+    "bash": {
+      "p50_ms": 3.609,
+      "p95_ms": 4.158,
+      "p99_ms": 4.743,
+      "peak_rss_mib": 1.95,
+      "exit_codes": [
+        0
+      ],
+      "speedup_vs_hookc": 2.1
+    },
+    "hookc+python": {
+      "p50_ms": 1.702,
+      "p95_ms": 2.046,
+      "p99_ms": 2.252,
+      "peak_rss_mib": 1.44,
+      "exit_codes": [
+        0
+      ]
+    }
+  },
+  "compactor": {
+    "pytest": {
+      "mode": "pytest",
+      "bytes_in": 133763,
+      "bytes_out": 1356,
+      "lines_in": 2047,
+      "lines_out": 27,
+      "reduction_pct": 98.99,
+      "recall": "9/9",
+      "p50_ms": 2.119,
+      "p95_ms": 2.574
+    },
+    "cargo": {
+      "mode": "cargo",
+      "bytes_in": 81900,
+      "bytes_out": 1191,
+      "lines_in": 2121,
+      "lines_out": 30,
+      "reduction_pct": 98.55,
+      "recall": "11/11",
+      "p50_ms": 1.892,
+      "p95_ms": 2.145
+    },
+    "jest": {
+      "mode": "jest",
+      "bytes_in": 101016,
+      "bytes_out": 737,
+      "lines_in": 2242,
+      "lines_out": 22,
+      "reduction_pct": 99.27,
+      "recall": "7/7",
+      "p50_ms": 1.967,
+      "p95_ms": 2.121
+    },
+    "make": {
+      "mode": "make",
+      "bytes_in": 57794,
+      "bytes_out": 1997,
+      "lines_in": 814,
+      "lines_out": 32,
+      "reduction_pct": 96.54,
+      "recall": "6/6",
+      "p50_ms": 1.967,
+      "p95_ms": 2.555
+    },
+    "git-diff": {
+      "mode": "diff",
+      "bytes_in": 281507,
+      "bytes_out": 1164,
+      "lines_in": 6038,
+      "lines_out": 32,
+      "reduction_pct": 99.59,
+      "recall": "13/13",
+      "p50_ms": 1.935,
+      "p95_ms": 2.196
+    },
+    "1mib-mixed": {
+      "mode": "auto",
+      "bytes_in": 1123827,
+      "bytes_out": 15845,
+      "lines_in": 21672,
+      "lines_out": 333,
+      "reduction_pct": 98.59,
+      "recall": "99/99",
+      "p50_ms": 4.601,
+      "p95_ms": 5.205
+    },
+    "buried-suite": {
+      "mode": "auto",
+      "logs": 12,
+      "bytes_in": 2212912,
+      "bytes_out": 3144,
+      "reduction_pct": 99.86,
+      "recall": "12/12",
+      "p50_ms": 2.215,
+      "p95_ms": 2.663
+    }
+  },
+  "prefix_audit": {
+    "stable": {
+      "bytes": 604226,
+      "requests": 20,
+      "invalidations": 0,
+      "reuse": 1,
+      "uncached_bytes": 41379,
+      "ideal_uncached_bytes": 41379,
+      "causes": [],
+      "cost_multiplier_anthropic": 1,
+      "cost_multiplier_openai": 1,
+      "cost_multiplier_gemini": 1,
+      "uncached_inflation": 1.0,
+      "p50_ms": 3.415,
+      "p95_ms": 4.023
+    },
+    "timestamp-in-system": {
+      "bytes": 604926,
+      "requests": 20,
+      "invalidations": 19,
+      "reuse": 0.380436489245,
+      "uncached_bytes": 388662,
+      "ideal_uncached_bytes": 41414,
+      "causes": [
+        "system-edit"
+      ],
+      "cost_multiplier_anthropic": 4.7039,
+      "cost_multiplier_openai": 4.2066,
+      "cost_multiplier_gemini": 4.2066,
+      "uncached_inflation": 9.385,
+      "p50_ms": 3.145,
+      "p95_ms": 3.729
+    },
+    "tool-reorder": {
+      "bytes": 604226,
+      "requests": 20,
+      "invalidations": 19,
+      "reuse": 0.000305462418298,
+      "uncached_bytes": 601015,
+      "ideal_uncached_bytes": 41379,
+      "causes": [
+        "tool-reorder"
+      ],
+      "cost_multiplier_anthropic": 6.9754,
+      "cost_multiplier_openai": 6.1733,
+      "cost_multiplier_gemini": 6.1733,
+      "uncached_inflation": 14.525,
+      "p50_ms": 3.014,
+      "p95_ms": 3.331
+    },
+    "instructions-prepended": {
+      "bytes": 610069,
+      "requests": 20,
+      "invalidations": 19,
+      "reuse": 0.619150972266,
+      "uncached_bytes": 257005,
+      "ideal_uncached_bytes": 41700,
+      "causes": [
+        "history-edit"
+      ],
+      "cost_multiplier_anthropic": 3.2787,
+      "cost_multiplier_openai": 2.9726,
+      "cost_multiplier_gemini": 2.9726,
+      "uncached_inflation": 6.163,
+      "p50_ms": 3.157,
+      "p95_ms": 3.479
+    },
+    "check-hook-path": {
+      "bytes": 4655,
+      "p50_ms": 1.78,
+      "p95_ms": 2.123
+    }
+  }
+}

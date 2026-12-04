@@ -18,6 +18,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import layers  # noqa: E402
 import oracle  # noqa: E402
 
 HOOKS = os.path.join(HERE, "hooks")
@@ -117,7 +118,7 @@ def differential(s):
 
     runs = 0
     agree = {}  # claim -> [pairs, pairs where hookc matched the real hook and the oracle]
-    with cf.ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as ex:
+    with cf.ThreadPoolExecutor(max_workers=int(os.environ.get("HOOKC_TEST_JOBS", os.cpu_count() or 4))) as ex:
         for name, hook, direct, gated, reached, want in ex.map(one, jobs):
             runs += want == "run"
             good = direct == gated and reached == (want == "run")
@@ -458,12 +459,17 @@ def main():
     ap.add_argument("--bin", default=".")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--no-latency", action="store_true")
+    ap.add_argument("--steps", choices=("all", "layers"), default="all")
     a = ap.parse_args()
     s = Suite(a.bin, a.fail_fast)
     try:
-        for step in (fail_open, config_strictness, config_paths, init_mode, differential):
-            step(s)
-        bench(s, not a.no_latency)
+        if a.steps == "all":
+            for step in (fail_open, config_strictness, config_paths, init_mode, differential):
+                step(s)
+            bench(s, not a.no_latency)
+        layers.compat_suite(s, write)
+        layers.compact_suite(s, not a.no_latency)
+        layers.audit_suite(s, not a.no_latency)
     finally:
         shutil.rmtree(s.tmp, ignore_errors=True)
     print(f"{s.passed} passed, {s.failures} failed")

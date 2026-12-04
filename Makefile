@@ -10,8 +10,10 @@ HDRS    := $(wildcard src/*.h)
 
 all: hookc hook-bench
 
-hookc: src/hookc.c $(COMMON) $(HDRS)
-	$(CC) $(CFLAGS) $(WARN) -o $@ src/hookc.c $(COMMON)
+HOOKC   := src/hookc.c src/compact.c src/audit.c
+
+hookc: $(HOOKC) $(COMMON) $(HDRS)
+	$(CC) $(CFLAGS) $(WARN) -o $@ $(HOOKC) $(COMMON) -lm
 
 hook-bench: src/bench.c $(COMMON) $(HDRS)
 	$(CC) $(CFLAGS) $(WARN) -o $@ src/bench.c $(COMMON) -lm
@@ -22,10 +24,13 @@ test: all
 # The same suite against ASan + UBSan builds (any sanitizer report fails the run).
 asan:
 	mkdir -p build-asan
-	$(CC) $(SAN) $(WARN) -o build-asan/hookc src/hookc.c $(COMMON)
+	$(CC) $(SAN) $(WARN) -o build-asan/hookc $(HOOKC) $(COMMON) -lm
 	$(CC) $(SAN) $(WARN) -o build-asan/hook-bench src/bench.c $(COMMON) -lm
 	ASAN_OPTIONS=abort_on_error=0:exitcode=99:detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:exitcode=99 \
 		$(PYTHON) test/run_tests.py --bin build-asan --no-latency
+
+bench: all
+	$(PYTHON) benchmarks/run.py
 
 mutate: all
 	$(PYTHON) test/mutate.py
@@ -40,4 +45,4 @@ install: all
 clean:
 	rm -rf hookc hook-bench build-asan
 
-.PHONY: all test asan mutate corpus install clean
+.PHONY: all test asan mutate bench corpus install clean
