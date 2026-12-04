@@ -29,6 +29,9 @@ asan:
 	ASAN_OPTIONS=abort_on_error=0:exitcode=99:detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:exitcode=99 \
 		$(PYTHON) test/run_tests.py --bin build-asan --no-latency
 
+bench: all
+	$(PYTHON) benchmarks/run.py
+
 mutate: all
 	$(PYTHON) test/mutate.py
 
@@ -42,4 +45,4 @@ install: all
 clean:
 	rm -rf hookc hook-bench build-asan
 
-.PHONY: all test asan mutate corpus install clean
+.PHONY: all test asan mutate bench corpus install clean
