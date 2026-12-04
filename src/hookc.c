@@ -15,7 +15,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define HOOKC_VERSION "0.2.0"
+#define HOOKC_VERSION "0.2.1"
 
 enum { SKIP = 0, RUN = 1 };
 

@@ -147,7 +147,8 @@ def _compact_fail_open(s, run, fams):
     code, out, err = s.run([s.hookc, "compact", "--bogus"], b"ok\n" * 50)
     s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C98 an unknown argument copies stdin and exits 2")
     code, out, err = s.run([s.hookc, "compact", "--bogus", "--hook"], b"{}")
-    s.check(code == 0 and out == b"", "C61 C98 --hook with a bad argument prints nothing and exits 0")
+    s.check(code == 0 and out == b"" and err == b"", "C61 C98 --hook with a bad argument prints nothing and exits 0",
+            f"exit {code}, stderr {err[:80]!r}")
     code, out, _ = s.run(["sh", "-c", f"'{s.hookc}' compact >&-"], b"x\n")
     s.check(code == 1, "C58 filter exits 1 when stdout cannot be written", f"exit {code}")
     code, out, _ = s.run([s.hookc, "compact"], fams["make"][0])
@@ -414,4 +415,4 @@ def compat_suite(s, write):
             s.check(code == 0 and ran == should_run and out == (b"hook-out\n" if should_run else b""),
                     f"C54 C94 entry named {name} still gates ({cmd!r} -> {'run' if should_run else 'skip'})")
     code, out, _ = s.run([s.hookc, "--version"])
-    s.check(out == b"hookc 0.2.0\n", "C54 version 0.2.0")
+    s.check(out == b"hookc 0.2.1\n", "C54 version 0.2.1")

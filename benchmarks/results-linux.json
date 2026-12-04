@@ -7,44 +7,44 @@
     "python": "3.12.3",
     "node": "v26.13.1",
     "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
-    "hookc": "hookc 0.2.0"
+    "hookc": "hookc 0.2.1"
   },
   "runs": 200,
   "dispatch": {
     "python": {
-      "p50_ms": 29.044,
-      "p95_ms": 38.286,
-      "p99_ms": 43.314,
+      "p50_ms": 30.51,
+      "p95_ms": 37.856,
+      "p99_ms": 40.119,
       "peak_rss_mib": 10.75,
       "exit_codes": [
         0
       ],
-      "speedup_vs_hookc": 25.7
+      "speedup_vs_hookc": 30.3
     },
     "node": {
-      "p50_ms": 45.138,
-      "p95_ms": 58.575,
-      "p99_ms": 69.368,
-      "peak_rss_mib": 46.12,
+      "p50_ms": 45.452,
+      "p95_ms": 56.195,
+      "p99_ms": 58.548,
+      "peak_rss_mib": 45.87,
       "exit_codes": [
         0
       ],
-      "speedup_vs_hookc": 40.0
+      "speedup_vs_hookc": 45.1
     },
     "bash": {
-      "p50_ms": 4.166,
-      "p95_ms": 5.079,
-      "p99_ms": 5.504,
-      "peak_rss_mib": 3.38,
+      "p50_ms": 6.646,
+      "p95_ms": 8.309,
+      "p99_ms": 8.786,
+      "peak_rss_mib": 3.5,
       "exit_codes": [
         0
       ],
-      "speedup_vs_hookc": 3.7
+      "speedup_vs_hookc": 6.6
     },
     "hookc+python": {
-      "p50_ms": 1.129,
-      "p95_ms": 3.891,
-      "p99_ms": 5.347,
+      "p50_ms": 1.008,
+      "p95_ms": 1.398,
+      "p99_ms": 1.717,
       "peak_rss_mib": 1.38,
       "exit_codes": [
         0
@@ -60,8 +60,8 @@
       "lines_out": 27,
       "reduction_pct": 98.99,
       "recall": "9/9",
-      "p50_ms": 1.92,
-      "p95_ms": 2.214
+      "p50_ms": 2.438,
+      "p95_ms": 3.669
     },
     "cargo": {
       "mode": "cargo",
@@ -71,8 +71,8 @@
       "lines_out": 30,
       "reduction_pct": 98.55,
       "recall": "11/11",
-      "p50_ms": 1.702,
-      "p95_ms": 2.256
+      "p50_ms": 1.66,
+      "p95_ms": 2.486
     },
     "jest": {
       "mode": "jest",
@@ -82,8 +82,8 @@
       "lines_out": 22,
       "reduction_pct": 99.27,
       "recall": "7/7",
-      "p50_ms": 1.948,
-      "p95_ms": 3.106
+      "p50_ms": 2.145,
+      "p95_ms": 2.843
     },
     "make": {
       "mode": "make",
@@ -93,8 +93,8 @@
       "lines_out": 32,
       "reduction_pct": 96.54,
       "recall": "6/6",
-      "p50_ms": 1.448,
-      "p95_ms": 1.993
+      "p50_ms": 1.987,
+      "p95_ms": 2.776
     },
     "git-diff": {
       "mode": "diff",
@@ -104,8 +104,8 @@
       "lines_out": 32,
       "reduction_pct": 99.59,
       "recall": "13/13",
-      "p50_ms": 2.182,
-      "p95_ms": 2.638
+      "p50_ms": 2.347,
+      "p95_ms": 3.164
     },
     "1mib-mixed": {
       "mode": "auto",
@@ -115,8 +115,8 @@
       "lines_out": 333,
       "reduction_pct": 98.59,
       "recall": "99/99",
-      "p50_ms": 11.987,
-      "p95_ms": 16.317
+      "p50_ms": 12.51,
+      "p95_ms": 17.119
     },
     "buried-suite": {
       "mode": "auto",
@@ -125,8 +125,8 @@
       "bytes_out": 3144,
       "reduction_pct": 99.86,
       "recall": "12/12",
-      "p50_ms": 3.059,
-      "p95_ms": 3.936
+      "p50_ms": 2.956,
+      "p95_ms": 4.627
     }
   },
   "prefix_audit": {
@@ -142,8 +142,8 @@
       "cost_multiplier_openai": 1,
       "cost_multiplier_gemini": 1,
       "uncached_inflation": 1.0,
-      "p50_ms": 5.131,
-      "p95_ms": 7.148
+      "p50_ms": 5.005,
+      "p95_ms": 6.644
     },
     "timestamp-in-system": {
       "bytes": 604926,
@@ -159,8 +159,8 @@
       "cost_multiplier_openai": 4.2066,
       "cost_multiplier_gemini": 4.2066,
       "uncached_inflation": 9.385,
-      "p50_ms": 5.74,
-      "p95_ms": 8.382
+      "p50_ms": 5.22,
+      "p95_ms": 7.141
     },
     "tool-reorder": {
       "bytes": 604226,
@@ -176,8 +176,8 @@
       "cost_multiplier_openai": 6.1733,
       "cost_multiplier_gemini": 6.1733,
       "uncached_inflation": 14.525,
-      "p50_ms": 5.065,
-      "p95_ms": 8.702
+      "p50_ms": 5.327,
+      "p95_ms": 7.37
     },
     "instructions-prepended": {
       "bytes": 610069,
@@ -193,13 +193,13 @@
       "cost_multiplier_openai": 2.9726,
       "cost_multiplier_gemini": 2.9726,
       "uncached_inflation": 6.163,
-      "p50_ms": 5.442,
-      "p95_ms": 12.764
+      "p50_ms": 5.342,
+      "p95_ms": 6.668
     },
     "check-hook-path": {
       "bytes": 4655,
-      "p50_ms": 1.148,
-      "p95_ms": 3.276
+      "p50_ms": 1.195,
+      "p95_ms": 1.527
     }
   }
 }

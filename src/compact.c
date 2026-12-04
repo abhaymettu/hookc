@@ -531,8 +531,8 @@ int compact_main(int argc, char **argv) {
         }
     }
     if (bad) {
+        if (as_hook) return 0; /* a hook prints nothing: the model sees the original output */
         fputs(COMPACT_USAGE, stderr);
-        if (as_hook) return 0;
         passthrough("", 0);
         return 2;
     }

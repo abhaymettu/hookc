@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -57,11 +58,14 @@ def linux_rss(argv, data, n=20):
     return round(peak / 1024, 2)
 
 
-def measure(argv, data, n):
+def measure(argv, data, n, pool=None):
+    """p50/p95/p99 over n timed runs after 5 untimed ones; each run's ms is also appended to pool when given."""
     for _ in range(5):
         spawn(argv, data)
     runs = [spawn(argv, data) for _ in range(n)]
     ms = [r[0] for r in runs]
+    if pool is not None:
+        pool.extend(ms)
     rss = round(max(r[1] for r in runs), 2) if OS == "macos" else linux_rss(argv, data)
     return {"p50_ms": round(rank(ms, 50), 3), "p95_ms": round(rank(ms, 95), 3), "p99_ms": round(rank(ms, 99), 3),
             "peak_rss_mib": rss, "exit_codes": sorted({r[2] for r in runs})}
@@ -74,10 +78,13 @@ def run_out(argv, data):
 def dispatch(hookc, n):
     hooks = os.path.join(HERE, "hooks")
     arms = {"python": ["python3", os.path.join(hooks, "guard.py")], "node": ["node", os.path.join(hooks, "guard.js")],
-            "bash": ["bash", os.path.join(hooks, "guard.sh")]}
+            "bash": ["bash", os.path.join(hooks, "guard.sh")]}  # bash: jq extracts the field
     arms["hookc+python"] = [hookc, "-c", os.path.join(HERE, "hookc.toml"), "guard", "--"] + arms["python"]
     rows = {}
     for name, argv in arms.items():
+        if name == "bash" and not shutil.which("jq"):  # the Bash guard parses JSON with jq, as Bash hooks do
+            rows[name] = None
+            continue
         try:
             rows[name] = measure(argv, PAYLOAD, n)
         except FileNotFoundError:
@@ -110,7 +117,7 @@ def compactor(hookc, n):
         out = run_out([hookc, "compact"], data)
         found += all(p in set(out.split(b"\n")) for p in planted)
         bytes_in, bytes_out = bytes_in + len(data), bytes_out + len(out)
-        times.append(measure([hookc, "compact"], data, max(10, n // 5))["p50_ms"])
+        measure([hookc, "compact"], data, max(10, n // 5), pool=times)  # percentiles over every run, all logs
     rows["buried-suite"] = {"mode": "auto", "logs": len(buried), "bytes_in": bytes_in, "bytes_out": bytes_out,
                             "reduction_pct": round(100 * (1 - bytes_out / bytes_in), 2),
                             "recall": f"{found}/{len(buried)}", "p50_ms": round(rank(times, 50), 3),

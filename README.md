@@ -19,22 +19,22 @@ Gate, a no-match `PreToolUse(Bash)` guard:
 
 | Hook | Linux p50 | macOS p50 |
 | --- | --- | --- |
-| Python | 29.0 ms | 19.7 ms |
-| Node | 45.1 ms | 49.8 ms |
-| Bash | 4.2 ms | 3.6 ms |
-| hookc in front of the Python hook | 1.1 ms | 1.7 ms |
+| Python | 30.5 ms | 18.5 ms |
+| Node | 45.5 ms | 44.9 ms |
+| Bash, with jq | 6.6 ms | 4.5 ms |
+| hookc in front of the Python hook | 1.0 ms | 1.8 ms |
 
 Compactor, generated logs with planted failure lines:
 
 | Log | Bytes in | Bytes out | Failure lines kept | Linux p50 | macOS p50 |
 | --- | --- | --- | --- | --- | --- |
-| pytest | 133,763 | 1,356 | 9 of 9 | 1.9 ms | 2.1 ms |
-| cargo test | 81,900 | 1,191 | 11 of 11 | 1.7 ms | 1.9 ms |
-| jest | 101,016 | 737 | 7 of 7 | 1.9 ms | 2.0 ms |
-| make | 57,794 | 1,997 | 6 of 6 | 1.4 ms | 2.0 ms |
-| git diff with a lockfile | 281,507 | 1,164 | 13 of 13 | 2.2 ms | 1.9 ms |
-| 1 MiB mixed | 1,123,827 | 15,845 | 99 of 99 | 12.0 ms | 4.6 ms |
-| 12 logs, one failure at line 3,000 of 5,000 | 2,212,912 | 3,144 | 12 of 12 | 3.1 ms | 2.2 ms |
+| pytest | 133,763 | 1,356 | 9 of 9 | 2.4 ms | 2.1 ms |
+| cargo test | 81,900 | 1,191 | 11 of 11 | 1.7 ms | 2.0 ms |
+| jest | 101,016 | 737 | 7 of 7 | 2.1 ms | 2.1 ms |
+| make | 57,794 | 1,997 | 6 of 6 | 2.0 ms | 1.9 ms |
+| git diff with a lockfile | 281,507 | 1,164 | 13 of 13 | 2.3 ms | 1.9 ms |
+| 1 MiB mixed | 1,123,827 | 15,845 | 99 of 99 | 12.5 ms | 4.6 ms |
+| 12 logs, one failure at line 3,000 of 5,000 | 2,212,912 | 3,144 | 12 of 12 | 3.0 ms | 2.2 ms |
 
 Prefix audit, one 20-request session logged four ways:
 
@@ -45,7 +45,7 @@ Prefix audit, one 20-request session logged four ways:
 | Tool list reordered each turn | 0.00 | 14.5x | 6.98x |
 | Instructions prepended to the first message | 0.62 | 6.2x | 3.28x |
 
-An audit of a 0.6 MB trace takes 5.1 to 5.7 ms on Linux and 3.0 to 3.4 ms on macOS.
+An audit of a 0.6 MB trace takes 5.0 to 5.3 ms on Linux and 3.1 to 3.5 ms on macOS.
 
 ## Install
 
