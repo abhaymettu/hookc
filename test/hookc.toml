@@ -1,0 +1,26 @@
+# Triggers for the reference hooks in test/hooks. Each list is a superset of what its hook acts on.
+
+[guard_rm]
+event = "PreToolUse"
+tools = ["Bash"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]   # \brm\s+- in Python; \s also matches Unicode spaces
+
+[protect_paths]
+event = "PreToolUse"
+tools = ["Edit", "Write", "MultiEdit"]
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+
+[prompt_tag]
+event = "UserPromptSubmit"
+field = "prompt"
+contains = ["deploy", "production"]
+
+[commit_note]
+event = "PostToolUse"
+tools = ["Bash"]
+field = "command"
+contains = ["git commit"]
