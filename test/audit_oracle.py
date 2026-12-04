@@ -402,7 +402,7 @@ def audit(data, pricing="anthropic", read=None, write=None):
         keys = [k for k, _ in obj]
         key = "messages" if "messages" in keys else "contents"
         found, v = obj.first(key)
-        if keys.count(key) == 1 and isinstance(v, list) and not isinstance(v, Obj):
+        if len(set(keys)) == len(keys) and isinstance(v, list) and not isinstance(v, Obj):
             is_trace = True
     except Reject:
         pass

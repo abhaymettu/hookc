@@ -169,7 +169,7 @@ hookc is correct for a hook that does nothing (exit 0, no output) on every call 
 
 ## Tests
 
-`make test` runs 3,446 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
+`make test` runs 3,454 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
 
 - Gate: 291 payloads through four reference hooks, directly and through hookc; exit code, stdout and stderr byte-identical on all 1,164 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order.
 - Compactor and audit: byte-identical output to independent Python models written from `DESIGN.md`, on every generated log, adversarial case and mode, and every trace under five pricings.

@@ -513,7 +513,7 @@ static int audit(const opts *o, jbuf *out, char *summary, size_t sumcap) {
     int rc = 2, got = read_line(f, &line, &cap, &len);
     jnode *root = NULL;
     const jnode *msgs;
-    if (got > 0 && json_parse(line, len, &root) == 0 && root->type == J_OBJ &&
+    if (got > 0 && json_parse(line, len, &root) == 0 && root->type == J_OBJ && json_has_dup_keys(root) == 0 &&
         pick(root, "messages", "contents", &msgs) == 1 && msgs->type == J_ARR) {
         json_free(root);
         rc = audit_trace(o, f, &line, &cap, len, out, summary, sumcap);

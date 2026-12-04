@@ -237,6 +237,7 @@ A = lambda t: {"role": "assistant", "content": t}  # noqa: E731
 T1, T2 = {"name": "Bash", "input_schema": {}}, {"name": "Read", "input_schema": {"cache_control": 1}}
 
 TRACES = {
+    "dup-key-first-line": b'{"messages":[],"model":"a","model":"b"}\n{"messages":[]}\n',
     "append-only": _trace(_req([U("a")], [T1], "sys"), _req([U("a"), A("b"), U("c")], [T1], "sys")),
     "cache-control-moves": _trace(
         _req([{"role": "user", "content": [{"type": "text", "text": "a", "cache_control": {"type": "ephemeral"}}]}]),
@@ -354,6 +355,9 @@ def _audit_controls(s, audit_bytes, run):
                 f"exit {code} {err[:120]!r}")
         code, out, err = audit_bytes(data, "--check")
         s.check(code == 0 and out == b"", f"C84 --check never exits 2: {label}", f"exit {code}")
+    dup_first = b'{"messages":[],"model":"a","model":"b"}\n{"messages":[]}\n'
+    r = rep(dup_first)
+    s.check(r["mode"] == "text", "C71 a first line repeating a top-level key is not a trace", json.dumps(r)[:200])
     edge = b"# rules\n" + b"x" * (MIB4 - 8)
     s.check(audit_bytes(edge, "--json")[0] == 0, "C72 an instruction file of exactly 4 MiB is audited")
     code, out, err = run("/nonexistent/CLAUDE.md")
