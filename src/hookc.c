@@ -1,4 +1,5 @@
 /* hookc: a native gate in front of a Claude Code hook. See DESIGN.md for the decision order. */
+#include "cmds.h"
 #include "config.h"
 #include "json.h"
 #include "settings.h"
@@ -14,15 +15,16 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define HOOKC_VERSION "0.1.0"
-#define MAX_STDIN (4 * 1024 * 1024)
+#define HOOKC_VERSION "0.2.0"
 
 enum { SKIP = 0, RUN = 1 };
 
 static const char USAGE[] =
     "usage: hookc [-c config] <name> -- <hook command...>   gate a hook (the settings.json command)\n"
     "       hookc init [-c config]                          write a starter config from settings.json\n"
-    "       hookc check [-c config]                         validate the config\n";
+    "       hookc check [-c config]                         validate the config\n"
+    "       hookc compact [--mode M] [--hook]               shorten build, test and diff output (stdin)\n"
+    "       hookc prefix-audit [--json] [--check] FILE      find what breaks prompt-cache prefix reuse\n";
 
 /* A decoded JSON string equals a C string, length included (a decoded string may hold a NUL). */
 static int jstr_is(const jnode *n, const char *s) {
@@ -158,8 +160,7 @@ static int exec_hook(char **cmd, const char *buf, size_t len, int more) {
     return err == ENOENT ? 127 : 126;
 }
 
-/* Up to MAX_STDIN + 1 bytes; *more when stdin may hold bytes not read (oversized, or a read error). */
-static char *read_stdin(size_t *len, int *more) {
+char *read_stdin(size_t *len, int *more) {
     size_t cap = 16384, n = 0;
     char *buf = malloc(cap + 1);
     *more = 0;
@@ -377,8 +378,15 @@ static int init_mode(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-    if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_mode(argc, argv);
-    if (argc >= 2 && strcmp(argv[1], "check") == 0) return check_mode(argc, argv);
+    /* A run-mode line always holds `--`, so an entry named like a subcommand still gates its hook. */
+    int dd = 0;
+    for (int i = 1; i < argc; i++) dd |= strcmp(argv[i], "--") == 0;
+    if (argc >= 2 && !dd) {
+        if (strcmp(argv[1], "init") == 0) return init_mode(argc, argv);
+        if (strcmp(argv[1], "check") == 0) return check_mode(argc, argv);
+        if (strcmp(argv[1], "compact") == 0) return compact_main(argc - 1, argv + 1);
+        if (strcmp(argv[1], "prefix-audit") == 0) return audit_main(argc - 1, argv + 1);
+    }
     if (argc == 2 && (strcmp(argv[1], "--version") == 0)) return puts("hookc " HOOKC_VERSION) < 0;
     if (argc == 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) return fputs(USAGE, stdout) < 0;
     return run_mode(argc, argv);
