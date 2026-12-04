@@ -19,8 +19,14 @@ jobs:
           python-version: "3.12"
       - name: build (-Wall -Wextra -Werror)
         run: make
-      - name: test (differential, fail-open, sentinel, bench)
+      - name: test (differential, fail-open, sentinel, recall, latency)
+        if: runner.os == 'Linux'
         run: make test PYTHON=python
+      # A shared macOS runner spends over 10 ms spawning one process, so the wall-clock bounds are checked on
+      # Linux here and on real hardware by `make bench`; every functional check still runs.
+      - name: test (differential, fail-open, sentinel, recall)
+        if: runner.os == 'macOS'
+        run: python test/run_tests.py --bin . --no-latency
       - name: sanitizers (ASan + UBSan)
         if: runner.os == 'Linux'
         run: make asan PYTHON=python
