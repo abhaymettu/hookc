@@ -256,6 +256,7 @@ TRACES = {
         _req([{"role": "user", "content": [{"type": "text", "text": "a"}]}, A("b"),
               {"role": "user", "content": [{"type": "text", "text": "c", "cache_control": {"type": "ephemeral"}}]}])),
     "model-change": _trace(_req([U("a")], model="m1"), _req([U("a"), A("b")], model="m2")),
+    "model-nul": _trace(_req([U("a")], model="a\u0000x"), _req([U("a"), A("b")], model="a\u0000y")),
     "model-one-side": _trace(_req([U("a")], model="m1"), _req([U("a"), A("b")])),
     "tool-reorder": _trace(_req([U("a")], [T1, T2]), _req([U("a"), A("b")], [T2, T1])),
     "tool-change": _trace(_req([U("a")], [T1, T2]), _req([U("a"), A("b")], [T1])),
@@ -352,6 +353,9 @@ def _audit_controls(s, audit_bytes, run):
     r = rep(TRACES["model-change"])
     s.check(r["invalidations"][0]["offset"] == 0 and r["invalidations"][0]["cause"] == "model-change",
             "C107 C108 C109 a model change resets the prefix to 0")
+    r = rep(TRACES["model-nul"])
+    s.check([i["cause"] for i in r["invalidations"]] == ["model-change"] and r["invalidations"][0]["offset"] == 0,
+            "C107 models that differ only after a NUL byte are a model change", json.dumps(r)[:300])
     s.check(rep(TRACES["truncated"])["invalidations"] == [], "C107 a request that is a prefix of the last is no loss")
     r = rep(TRACES["system-edit"])
     s.check(r["invalidations"][0]["volatile"] == "timestamp", "C110 a changed timestamp is named as the cause")

@@ -225,7 +225,8 @@ typedef struct {
     jbuf c;
     seg *segs;
     size_t nsegs;
-    char *model; /* NULL when absent or not a string */
+    char *model; /* NULL when absent or not a string; may hold NUL, so compare by model_len */
+    size_t model_len;
 } request;
 
 static void request_free(request *r) {
@@ -281,6 +282,7 @@ static int build_request(const char *line, size_t len, request *r, const char **
         r->model = malloc(model->len + 1);
         if (!r->model) goto out;
         memcpy(r->model, model->str, model->len + 1);
+        r->model_len = model->len;
     }
     rc = 0;
 out:
@@ -411,7 +413,8 @@ static int audit_trace(const opts *o, FILE *f, char **line, size_t *cap, size_t 
         if (t.requests > 0) {
             size_t pn = prev.c.n, m = pn < cn ? pn : cn;
             I = m;
-            int model_change = prev.model && cur.model && strcmp(prev.model, cur.model) != 0;
+            int model_change = prev.model && cur.model &&
+                               (prev.model_len != cur.model_len || memcmp(prev.model, cur.model, cur.model_len) != 0);
             if (!model_change)
                 while (L < m && prev.c.p[L] == cur.c.p[L]) L++;
             if (L < I) {
