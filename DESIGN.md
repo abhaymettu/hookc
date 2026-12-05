@@ -75,7 +75,7 @@ This is the command string in the runtime's hook config. The real command lives 
 config, so hookc can always reach it: a missing or broken `hookc.toml` still runs the real hook. The runtimes with
 rows run the command string through a shell (`sh -c` or `bash -c`); the shell expands the real command's words before
 hookc sees them, so a simple command keeps its meaning. A command with shell control operators (`| & ; < > ( )`,
-backticks, `$(`, newlines, a leading `VAR=value` assignment or a leading shell keyword) is wrapped as
+backticks, `$(`, newlines, a leading `VAR=value` assignment, or a leading shell keyword or builtin such as `cd`) is wrapped as
 `sh -c '<command>'` by `hookc init`.
 
 ## Config: hookc.toml
@@ -129,7 +129,7 @@ differ from the real hook's.
 - stdin bytes are handed over through a pipe. The parent writes what fits without blocking (O_NONBLOCK); a forked
   writer child writes the rest, then copies any stdin hookc did not read (the tail of an oversized payload), so the
   real hook reads byte-identical input in every case.
-- `execvp` failure: message on stderr, exit 127, as a shell would.
+- `execvp` failure: message on stderr, exit 127 when the command is not found and 126 otherwise, as a shell would.
 
 ## Other modes
 
@@ -148,7 +148,7 @@ differ from the real hook's.
   row and are not already gated by hookc, with empty triggers. It prints, per hook, the command line to change by
   hand (`-` old, `+` new). It never writes a runtime's config.
 - Entry names: the last word of the command holding a `/` or `.` (else the last word), its directory and extension
-  removed, reduced to `[A-Za-z0-9_-]` (`hook` if nothing is left); a name already taken by an earlier hook gets
+  removed, each run of characters outside `[A-Za-z0-9_-]` turned into one `_` (none added at the start, trailing `_` dropped; `hook` if nothing is left); a name already taken by an earlier hook gets
   `-2`, `-3`, ... in reading order. A command already of the form `hookc [-c path] <name> -- ...` keeps `<name>`.
 - Starter values: `runtime` and `event` from the hook config. `tools` lists the matcher's names when the row names a
   tool and the matcher is a plain list such as `Bash` or `Write|Edit`; it is left out for an empty, `*` or regex

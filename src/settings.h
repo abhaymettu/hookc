@@ -30,4 +30,7 @@ int find_program(const char *argv0, const char *prog, char *out, size_t cap);
 /* `matcher` (a hook matcher: empty, `*`, a `|` list or an ERE, anchored) selects `tool`. */
 int matcher_selects(const char *matcher, const char *tool);
 
+/* `matcher` (empty, `*` or an ERE, unanchored) finds a match in `command`: Cursor's `beforeShellExecution` matcher. */
+int matcher_finds(const char *matcher, const char *command);
+
 #endif

@@ -320,20 +320,24 @@ int find_program(const char *argv0, const char *prog, char *out, size_t cap) {
     return 0;
 }
 
-int matcher_selects(const char *matcher, const char *tool) {
+static int matcher_match(const char *matcher, const char *s, int anchored) {
     if (!matcher[0] || strcmp(matcher, "*") == 0) return 1;
     size_t cap = strlen(matcher) + 8;
     char *pat = malloc(cap);
     if (!pat) return 0;
-    snprintf(pat, cap, "^(%s)$", matcher);
+    snprintf(pat, cap, anchored ? "^(%s)$" : "(%s)", matcher);
     regex_t re;
     int ok = 0;
     if (regcomp(&re, pat, REG_EXTENDED | REG_NOSUB) == 0) {
-        ok = regexec(&re, tool, 0, NULL, 0) == 0;
+        ok = regexec(&re, s, 0, NULL, 0) == 0;
         regfree(&re);
     } else {
-        ok = strcmp(matcher, tool) == 0;
+        ok = anchored ? strcmp(matcher, s) == 0 : strstr(s, matcher) != NULL;
     }
     free(pat);
     return ok;
 }
+
+int matcher_selects(const char *matcher, const char *tool) { return matcher_match(matcher, tool, 1); }
+
+int matcher_finds(const char *matcher, const char *command) { return matcher_match(matcher, command, 0); }

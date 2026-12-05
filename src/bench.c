@@ -30,6 +30,7 @@ typedef struct {
     char *label;
     char *event;
     char *tool; /* NULL for an event without a tool */
+    char *cmd;  /* the command of an event without a tool, which its matcher is tested against; else NULL */
     char *path; /* payload file */
 } sample;
 
@@ -92,7 +93,7 @@ static void json_escape(char *o, size_t cap, const char *s) {
 }
 
 static int add_sample(sample *s, int *ns, const char *runtime, const char *label, const char *event, const char *tool,
-                      const char *body, size_t len) {
+                      const char *cmd, const char *body, size_t len) {
     if (*ns >= MAX_SAMPLES) return -1;
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/payload-%d.json", tmpdir, *ns);
@@ -103,6 +104,7 @@ static int add_sample(sample *s, int *ns, const char *runtime, const char *label
     x->label = strdup(label);
     x->event = strdup(event);
     x->tool = tool ? strdup(tool) : NULL;
+    x->cmd = !tool && cmd ? strdup(cmd) : NULL;
     x->path = strdup(path);
     return 0;
 }
@@ -188,7 +190,8 @@ static void builtin_samples(sample *s, int *ns, const char *transcript) {
             emit_object(body, sizeof(body), &n, p, np, 0);
             char label[256];
             snprintf(label, sizeof(label), "%s %s: %s", row->runtime, row->event, want[w].label);
-            add_sample(s, ns, row->runtime, label, row->event, want[w].tool, body, n);
+            add_sample(s, ns, row->runtime, label, row->event, want[w].tool,
+                       want[w].field == F_COMMAND ? want[w].value : NULL, body, n);
         }
     }
 }
@@ -207,8 +210,11 @@ static int user_sample(sample *s, int *ns, const char *file) {
         return -1;
     }
     const char *t = row->tool && path_resolve(root, row->tool, &tool) == P_STRING ? tool->str : NULL;
+    const jnode *cmd;
+    const char *c = !row->tool && row->field[F_COMMAND][0] && path_resolve(root, row->field[F_COMMAND][0], &cmd) == P_STRING
+                        ? cmd->str : NULL;
     const char *base = strrchr(file, '/') ? strrchr(file, '/') + 1 : file;
-    int rc = add_sample(s, ns, NULL, base, row->event, t, body, len);
+    int rc = add_sample(s, ns, NULL, base, row->event, t, c, body, len);
     free(body);
     json_free(root);
     return rc;
@@ -302,7 +308,8 @@ static int bench_hook(const hook *h, sample *s, int ns, int runs, int wrap, cons
     int sel[MAX_SAMPLES], nsel = 0;
     for (int i = 0; i < ns; i++) {
         if (strcmp(s[i].event, h->event) != 0 || (s[i].runtime && strcmp(s[i].runtime, h->runtime) != 0)) continue;
-        if (s[i].tool && !matcher_selects(h->matcher, s[i].tool)) continue;
+        if (s[i].tool ? !matcher_selects(h->matcher, s[i].tool) : s[i].cmd && !matcher_finds(h->matcher, s[i].cmd))
+            continue;
         sel[nsel++] = i;
     }
     printf("\n%s  %s %s%s%s\n", h->name, h->runtime, h->event, h->matcher[0] ? " " : "", h->matcher);
@@ -391,6 +398,7 @@ static void cleanup(sample *s, int ns, const char *transcript) {
         free(s[i].label);
         free(s[i].event);
         free(s[i].tool);
+        free(s[i].cmd);
         free(s[i].path);
     }
     unlink(transcript);

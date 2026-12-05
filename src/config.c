@@ -263,6 +263,7 @@ static int validate(entry *e, char *err, size_t errcap) {
     for (size_t i = 0; i < e->contains.n; i++)
         if (!e->contains.v[i][0]) return snprintf(err, errcap, "[%s]: empty contains string", e->name), -1;
     for (size_t i = 0; i < e->regex.n; i++) {
+        if (!e->regex.v[i][0]) return snprintf(err, errcap, "[%s]: empty regex string", e->name), -1;
         regex_t re;
         int rc = regcomp(&re, e->regex.v[i], REG_EXTENDED | REG_NOSUB);
         if (rc != 0) return snprintf(err, errcap, "[%s]: regex does not compile: %s", e->name, e->regex.v[i]), -1;
