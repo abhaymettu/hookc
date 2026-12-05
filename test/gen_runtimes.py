@@ -149,7 +149,10 @@ for rt in PRE:
         add("command-nul", rt, dict(d, toolCall={"name": "run_command", "args": {"CommandLine": "ls\u0000rm -rf /"}}))
         add("toolcall-array", rt, dict(d, toolCall=["run_command"]))
         add("dup-arg", rt, json.dumps(d).replace('"CommandLine": "ls"', '"CommandLine": "ls", "CommandLine": "rm -rf /"'))
+        # The row reads TargetFile, then AbsolutePath; a trigger on either one runs the hook.
         v = tool_call(rt, PRE[rt], "view_file", {"AbsolutePath": "/a/src/x.c", "TargetFile": "/a/.env"})
+        add("two-paths-first-hits", rt, v)
+        v = tool_call(rt, PRE[rt], "view_file", {"AbsolutePath": "/a/.env", "TargetFile": "/a/src/x.c"})
         add("two-paths-second-hits", rt, v)
         v = tool_call(rt, PRE[rt], "view_file", {"AbsolutePath": "/a/src/x.c", "TargetFile": 4})
         add("two-paths-one-doubt", rt, v)

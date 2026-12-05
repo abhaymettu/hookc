@@ -34,8 +34,10 @@ MUTANTS = [
      "if (json_member(root, r->event_key, &ev) != 1 || ev->type != J_STR) continue;"),
     ("rows", "runtime.c", "if (runtime && strcmp(runtime, r->runtime) != 0) continue;", ""),
     ("rows", "runtime.c", "if (hit && !rows_agree(hit, r, field)) return NULL;", ""),
+    # Dropping the tool comparison alone is an equivalent mutant: no two rows share kind and field paths but differ
+    # in tool path. Agreement on kind alone is not: a payload holding both event members then reads the first row.
     ("rows", "runtime.c", "if (a->kind != b->kind || !same_str(a->tool, b->tool)) return 0;",
-     "if (a->kind != b->kind) return 0;"),
+     "if (a->kind == b->kind) return 1;"),
     ("rows", "runtime.c", "if (cur->type != J_OBJ || json_has_dup_keys(cur) != 0) return P_DOUBT;",
      "if (cur->type != J_OBJ) return P_DOUBT;"),
     ("paths", "hookc.c", "for (int k = 0; k < MAX_PATHS && row->field[field][k]; k++) {",
