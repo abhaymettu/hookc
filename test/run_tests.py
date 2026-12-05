@@ -613,17 +613,112 @@ def bench(s, latency):
     s.check(code == 1 and "MISMATCH" in out.decode(), "C58 varying output through hookc is a mismatch", out.decode())
 
 
+BENCH = os.path.join(os.path.dirname(HERE), "benchmarks")
+
+
+def bench_tables(s):
+    """C122 to C125, C146, C150 to C163: benchmarks/run.py at -n 3 writes both result files; Table 1 has every arm
+    with p50/p95/p99/RSS and speedup = arm p50 / hookc p50; Tables 2 and 3 carry the committed deterministic columns
+    (bytes, recall, reuse, cost multipliers) byte for byte; the README's Measured tables copy the committed results."""
+    sys.path.insert(0, BENCH)
+    import run as bench_run  # noqa: E402
+    s.check(bench_run.RUNS == 200 and bench_run.per_log(200) == 40, "C146 make bench defaults: 200 runs per row, 40 per log")
+    out = os.path.join(s.tmp, "bench-out")
+    os.makedirs(out)
+    code, so, se = s.run([sys.executable, os.path.join(BENCH, "run.py"), "--bin", os.path.dirname(s.hookc), "-n", "3", "--out", out],
+                         timeout=600)
+    base = os.path.join(out, f"results-{bench_run.OS}")
+    ok = s.check(code == 0 and os.path.exists(base + ".json") and os.path.exists(base + ".md"),
+                 "C122 run.py writes results-<os>.json and .md from one run", se.decode()[-500:])
+    if not ok:
+        return
+    res = json.load(open(base + ".json"))
+    md = open(base + ".md").read()
+    s.check(res["runs"] == 3 and "## Table 1" in md and "## Table 2" in md and "## Table 3" in md,
+            "C122 one run fills all three tables")
+    d = res["dispatch"]
+    arms = {"python", "node", "bash", "hookc+python"}
+    s.check(set(d) == arms and d["python"] and d["hookc+python"], "C123 Table 1 times python, node, bash and hookc+python", str(d)[:300])
+    for name, r in d.items():
+        if r is None:
+            reason = "jq" if name == "bash" else "node"
+            s.check(shutil.which(reason) is None, f"C123 Table 1 {name} arm skipped only when {reason} is absent")
+            continue
+        s.check(all(isinstance(r[k], (int, float)) for k in ("p50_ms", "p95_ms", "p99_ms")) and "peak_rss_mib" in r,
+                f"C123 Table 1 {name}: p50, p95, p99, peak RSS", str(r))
+        if name != "hookc+python":
+            s.check(r["speedup_vs_hookc"] == round(r["p50_ms"] / d["hookc+python"]["p50_ms"], 1),
+                    f"C123 Table 1 {name}: speedup is its p50 over hookc's p50", str(r))
+    keep2 = ("mode", "bytes_in", "bytes_out", "lines_in", "lines_out", "reduction_pct", "recall", "logs")
+    keep3 = ("bytes", "requests", "invalidations", "causes", "reuse", "uncached_bytes", "ideal_uncached_bytes",
+             "uncached_inflation", "cost_multiplier_anthropic", "cost_multiplier_openai", "cost_multiplier_gemini")
+    pick = lambda t, keys: {k: {c: v[c] for c in keys if c in v} for k, v in t.items()}  # noqa: E731
+    committed = {o: json.load(open(os.path.join(BENCH, f"results-{o}.json"))) for o in ("linux", "macos")}
+    for o, c in committed.items():
+        s.check(pick(res["compactor"], keep2) == pick(c["compactor"], keep2),
+                f"C124 C147 C152 C153 C154 C155 C156 C157 C158 Table 2 bytes and recall equal committed results-{o}.json")
+        s.check(pick(res["prefix_audit"], keep3) == pick(c["prefix_audit"], keep3),
+                f"C125 C147 C159 C160 C161 C162 Table 3 reuse, uncached and cost columns equal committed results-{o}.json")
+    s.check(set(res["compactor"]) == {"pytest", "cargo", "jest", "make", "git-diff", "1mib-mixed", "buried-suite"}
+            and res["compactor"]["buried-suite"]["logs"] == 12, "C124 Table 2 rows: five families, 1 MiB log, 12-log suite")
+    s.check(set(k for k, v in res["prefix_audit"].items() if "requests" in v) ==
+            {"stable", "timestamp-in-system", "tool-reorder", "instructions-prepended"}
+            and all(v["requests"] == 20 for v in res["prefix_audit"].values() if "requests" in v),
+            "C125 Table 3: four 20-request traces")
+    readme_measured(s, committed)
+
+
+def readme_measured(s, committed):
+    """C150 to C163: every README Measured cell is the committed result rounded as printed."""
+    readme = open(os.path.join(os.path.dirname(BENCH), "README.md")).read()
+    rows = {}
+    for line in readme.split("## Measured", 1)[1].split("## Install", 1)[0].splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("| ") and len(cells) > 2:
+            rows[cells[0]] = cells[1:]
+    L, M = committed["linux"], committed["macos"]
+    ms = lambda v: f"{v:.1f} ms"  # noqa: E731
+    t1 = {"Python": "python", "Node": "node", "Bash, with jq": "bash", "hookc in front of the Python hook": "hookc+python"}
+    for label, arm in t1.items():
+        want = [ms(L["dispatch"][arm]["p50_ms"]), ms(M["dispatch"][arm]["p50_ms"])]
+        s.check(rows.get(label) == want, f"C150 C151 README gate row {label} copies Table 1", f"{rows.get(label)} vs {want}")
+    t2 = {"pytest": "pytest", "cargo test": "cargo", "jest": "jest", "make": "make",
+          "git diff with a lockfile": "git-diff", "1 MiB mixed": "1mib-mixed",
+          "12 logs, one failure at line 3,000 of 5,000": "buried-suite"}
+    for label, key in t2.items():
+        r = L["compactor"][key]
+        want = [f"{r['bytes_in']:,}", f"{r['bytes_out']:,}", r["recall"].replace("/", " of "), ms(r["p50_ms"]),
+                ms(M["compactor"][key]["p50_ms"])]
+        s.check(rows.get(label) == want, f"C152 C153 C154 C155 C156 C157 C158 README compactor row {label} copies Table 2",
+                f"{rows.get(label)} vs {want}")
+    t3 = {"Stable prefix": "stable", "Timestamp in the system prompt": "timestamp-in-system",
+          "Tool list reordered each turn": "tool-reorder",
+          "Instructions prepended to the first message": "instructions-prepended"}
+    for label, key in t3.items():
+        r = L["prefix_audit"][key]
+        got = [re.sub(r"x( ideal)?$", "", c) for c in rows.get(label, [])]
+        want = [f"{r['reuse']:.2f}", f"{r['uncached_inflation']:.1f}", f"{r['cost_multiplier_anthropic']:.2f}"]
+        s.check(got == want, f"C159 C160 C161 C162 README audit row {label} copies Table 3", f"{got} vs {want}")
+    for o, c in (("Linux", L), ("macOS", M)):
+        p50 = [v["p50_ms"] for v in c["prefix_audit"].values() if "requests" in v]
+        span = f"{min(p50):.1f} to {max(p50):.1f} ms on {o}"
+        s.check(span in readme, f"C163 README audit latency range on {o} is Table 3's p50 span", span)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=".")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--no-latency", action="store_true")
-    ap.add_argument("--steps", choices=("all", "layers", "runtimes", "config"), default="all")
+    ap.add_argument("--steps", choices=("all", "layers", "runtimes", "config", "bench"), default="all")
     a = ap.parse_args()
     s = Suite(a.bin, a.fail_fast)
     try:
         if a.steps == "runtimes":
             runtime_differential(s)
+            return
+        if a.steps == "bench":
+            bench_tables(s)
             return
         if a.steps == "config":
             for step in (config_strictness, config_paths, init_mode, init_runtimes, pi_shim):
@@ -633,6 +728,7 @@ def main():
             for step in (fail_open, config_strictness, config_paths, init_mode, init_runtimes, pi_shim, differential, runtime_differential):
                 step(s)
             bench(s, not a.no_latency)
+            bench_tables(s)
         layers.compat_suite(s, write)
         layers.compact_suite(s, not a.no_latency)
         layers.audit_suite(s, not a.no_latency)
