@@ -195,10 +195,10 @@ hookc is correct for a hook that gives one fixed reply (exit 0, stdout equal to 
 
 ## Tests
 
-`make test` runs 3,454 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
+`make test` runs 20,293 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
 
 - Gate: 291 payloads through four reference hooks, directly and through hookc; exit code, stdout and stderr byte-identical on all 1,164 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order.
-- Runtimes: 279 golden payloads, each in one runtime's documented shape, through 15 reference hooks that read those shapes, with each entry's `runtime` set and with it detected: 8,370 gated runs, byte-identical to the hook run directly, sentinel checked against the model. Its first run caught a fixture entry whose `tools` left out a tool its hook acts on.
+- Runtimes: 280 golden payloads, each in one runtime's documented shape, through 15 reference hooks that read those shapes, with each entry's `runtime` set and with it detected: 8,400 gated runs, byte-identical to the hook run directly, sentinel checked against the model. Its first run caught a fixture entry whose `tools` left out a tool its hook acts on.
 - Compactor and audit: byte-identical output to independent Python models written from `DESIGN.md`, on every generated log, adversarial case and mode, and every trace under five pricings.
 - Every planted failure line survives, and every recall run removes lines, so recall on untouched output cannot pass.
 
