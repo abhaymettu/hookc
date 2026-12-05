@@ -1,0 +1,110 @@
+# Triggers for test/hooks/rt_hook.py, one entry per (role, runtime). Each list is a superset of what its hook
+# acts on. The suite also runs every entry with its runtime line removed, so the runtime is detected.
+
+[cmd-claude-code]
+runtime = "claude-code"
+event = "pre-tool"
+tools = ["Bash"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]
+
+[path-claude-code]
+runtime = "claude-code"
+tools = ["Edit", "Write", "MultiEdit", "Read", "NotebookEdit"]
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+
+[prompt-claude-code]
+runtime = "claude-code"
+event = "prompt"
+field = "prompt"
+contains = ["deploy", "production"]
+
+[cmd-codex]
+runtime = "codex"
+event = "pre-tool"
+tools = ["Bash"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]
+
+[path-codex]
+runtime = "codex"
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+
+[prompt-codex]
+runtime = "codex"
+event = "prompt"
+field = "prompt"
+contains = ["deploy", "production"]
+
+[cmd-gemini-cli]
+runtime = "gemini-cli"
+event = "pre-tool"
+tools = ["run_shell_command"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]
+
+[path-gemini-cli]
+runtime = "gemini-cli"
+tools = ["read_file", "write_file", "replace"]
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+
+[prompt-gemini-cli]
+runtime = "gemini-cli"
+event = "prompt"
+field = "prompt"
+contains = ["deploy", "production"]
+
+[cmd-cursor]
+runtime = "cursor"
+event = "pre-tool"
+tools = ["Shell"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]
+skip_stdout = "{\"permission\": \"allow\"}\n"
+
+[path-cursor]
+runtime = "cursor"
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+skip_stdout = "{\"permission\": \"allow\"}\n"
+
+[prompt-cursor]
+runtime = "cursor"
+event = "prompt"
+field = "prompt"
+contains = ["deploy", "production"]
+skip_stdout = "{\"permission\": \"allow\"}\n"
+
+[cmd-antigravity]
+runtime = "antigravity"
+event = "pre-tool"
+tools = ["run_command"]
+field = "command"
+contains = ["git push"]
+regex = ["rm[^[:alnum:]_-]*-"]
+skip_stdout = "{\"decision\": \"allow\"}\n"
+
+[path-antigravity]
+runtime = "antigravity"
+field = "file_path"
+contains = ["/secrets/"]
+regex = ['(^|/)\.env']
+skip_stdout = "{\"decision\": \"allow\"}\n"
+
+[prompt-antigravity]
+runtime = "antigravity"
+event = "prompt"
+field = "prompt"
+contains = ["deploy", "production"]
+skip_stdout = "{\"decision\": \"allow\"}\n"

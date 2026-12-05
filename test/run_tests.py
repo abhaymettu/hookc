@@ -144,6 +144,57 @@ def differential(s):
           f"{runs} run, {skips} skip")
 
 
+RT_CONFIG = os.path.join(HERE, "runtimes.toml")
+
+
+def load_runtime_fixture():
+    with open(os.path.join(HERE, "runtimes.jsonl")) as f:
+        return [(d["name"], d["runtime"], base64.b64decode(d["b64"])) for d in map(json.loads, f)]
+
+
+def runtime_differential(s):
+    """T15 (C101 to C104) and T16 (C105): every runtime's golden payloads x every runtime's reference hooks, direct
+    vs through hookc, with each entry's runtime set and with it detected; the sentinel against the oracle."""
+    fixture = load_runtime_fixture()
+    entries = oracle.load_entries(RT_CONFIG)
+    detected_cfg = write(os.path.join(s.tmp, "rt", "detected.toml"),
+                         "".join(l for l in open(RT_CONFIG) if not l.startswith("runtime = ")))
+    detected = oracle.load_entries(detected_cfg)
+    jobs = [(n, rt, raw, e) for n, rt, raw in fixture for e in entries]
+
+    def one(job):
+        name, rt, raw, entry = job
+        role, hook_rt = entry.split("-", 1)
+        cmd = [PY, os.path.join(HOOKS, "rt_hook.py"), role, hook_rt]
+        sent = os.path.join(s.tmp, "rt", f"sent-{entry}-{name}")
+        direct = s.run(cmd, raw, env=dict(s.env, HOOKC_SENTINEL=sent + ".direct"))
+        res = [direct]
+        for tag, cfg, ents in (("set", RT_CONFIG, entries), ("det", detected_cfg, detected)):
+            gated = s.run([s.hookc, "-c", cfg, entry, "--"] + cmd, raw, env=dict(s.env, HOOKC_SENTINEL=sent + tag))
+            res.append((tag, gated, os.path.exists(sent + tag), oracle.decide(raw, ents[entry])))
+        return name, rt, entry, res
+
+    counts = {}
+    with cf.ThreadPoolExecutor(max_workers=int(os.environ.get("HOOKC_TEST_JOBS", os.cpu_count() or 4))) as ex:
+        for name, rt, entry, res in ex.map(one, jobs):
+            direct = res[0]
+            own = entry.split("-", 1)[1] == rt
+            for tag, gated, reached, want in res[1:]:
+                key = (tag, own, want)
+                counts[key] = counts.get(key, 0) + 1
+                claim = "C101 C102" if own else "C105"
+                s.check(direct == gated, f"{claim} runtime differential ({tag}) {name} x {entry}",
+                        f"direct={direct!r:.200}\n     hookc={gated!r:.200}")
+                s.check(reached == (want == "run"), f"C103 runtime sentinel ({tag}) {name} x {entry}",
+                        f"oracle says {want}, real hook {'ran' if reached else 'did not run'}")
+    for rt in sorted({r for _, r, _ in fixture}):
+        skips = sum(1 for n, r, raw in fixture if r == rt for e in entries
+                    if e.endswith(rt) and oracle.decide(raw, entries[e]) == "skip")
+        s.check(skips >= 20, f"C104 {rt}: the fast path is exercised", f"{skips} skip pairs")
+    print(f"runtimes: {len(fixture)} payloads x {len(entries)} hooks x 2 configs = {2 * len(jobs)} gated runs, "
+          + ", ".join(f"{t}/{'own' if o else 'cross'}/{w} {n}" for (t, o, w), n in sorted(counts.items())))
+
+
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
@@ -459,12 +510,15 @@ def main():
     ap.add_argument("--bin", default=".")
     ap.add_argument("--fail-fast", action="store_true")
     ap.add_argument("--no-latency", action="store_true")
-    ap.add_argument("--steps", choices=("all", "layers"), default="all")
+    ap.add_argument("--steps", choices=("all", "layers", "runtimes"), default="all")
     a = ap.parse_args()
     s = Suite(a.bin, a.fail_fast)
     try:
+        if a.steps == "runtimes":
+            runtime_differential(s)
+            return
         if a.steps == "all":
-            for step in (fail_open, config_strictness, config_paths, init_mode, differential):
+            for step in (fail_open, config_strictness, config_paths, init_mode, differential, runtime_differential):
                 step(s)
             bench(s, not a.no_latency)
         layers.compat_suite(s, write)
@@ -472,7 +526,7 @@ def main():
         layers.audit_suite(s, not a.no_latency)
     finally:
         shutil.rmtree(s.tmp, ignore_errors=True)
-    print(f"{s.passed} passed, {s.failures} failed")
+        print(f"{s.passed} passed, {s.failures} failed")
     sys.exit(1 if s.failures else 0)
 
 

@@ -37,6 +37,7 @@ mutate: all
 
 corpus:
 	$(PYTHON) test/gen_corpus.py > test/corpus.jsonl
+	$(PYTHON) test/gen_runtimes.py > test/runtimes.jsonl
 
 install: all
 	install -d $(DESTDIR)$(PREFIX)/bin
