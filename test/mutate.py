@@ -97,6 +97,10 @@ MUTANTS = [
     ("refusal", "audit.c",
      "} else if (text.n > MAX_STDIN || (text.n && (memchr(text.p, '\\0', text.n) || !utf8_valid(text.p, text.n)))) {",
      "} else if (text.n > MAX_STDIN || (text.n && (!utf8_valid(text.p, text.n)))) {"),
+    ("audit", "audit.c", "(prev.model_len != cur.model_len || memcmp(prev.model, cur.model, cur.model_len) != 0)",
+     "strcmp(prev.model, cur.model) != 0"),
+    ("settings", "settings.c", 'if (len > MAX_SETTINGS) fprintf(stderr, "hookc: %s is over 4 MiB, skipped\\n", label);', ""),
+    ("bench", "bench.c", "if (np == MAX_PAYLOADS) {", "if (0) {"),
 ]
 
 
