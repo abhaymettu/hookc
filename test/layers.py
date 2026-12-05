@@ -78,12 +78,12 @@ def compact_suite(s, latency):
     shape = [(d.count(b"\n"), [i for x in p for i, ln in enumerate(compact_oracle.strip_escapes(d).split(b"\n"))
                                 if x in ln]) for _, d, p in buried]
     s.check(len(buried) == 12 and all(n == 5000 and at == [2999] for n, at in shape),
-            "C99 C87 the buried suite is 12 logs of 5,000 lines, each failure on line 3,000", repr(shape[:2]))
+            "C124 C125 the buried suite is 12 logs of 5,000 lines, each failure on line 3,000", repr(shape[:2]))
     s.check(all(len(t.splitlines()) == 20 for t in gen.traces().values()) and len(gen.traces()) == 4,
-            "C99 C88 Table 3 traces are four logs of one 20-request session")
+            "C124 C125 Table 3 traces are four logs of one 20-request session")
     inputs = [(f"family-{n}", d) for n, (d, _, _) in fams.items()] + [("1mib", big)]
     inputs += [(f"buried-{n}", d) for n, d, _ in buried] + [(f"edge-{n}", d) for n, d in EDGE]
-    # C62 to C69, C89: byte-identical to the independent model, every input, every mode.
+    # C70 to C79, C70 C71 C72 C73 C74 C75 C76 C77 C78 C79 C80 C81 C82 C83 C84 C85 C86 C87 C88: byte-identical to the independent model, every input, every mode.
     same = total = 0
     for name, data in inputs:
         for mode in MODES:
@@ -91,10 +91,10 @@ def compact_suite(s, latency):
             ref = compact_oracle.compact(data, mode)
             total += 1
             same += s.check(code == 0 and out == ref and err == b"",
-                            f"C62 C63 C64 C65 C66 C67 C68 C69 C89 compact differential {name} --mode {mode}",
+                            f"C70 C71 C72 C73 C74 C75 C76 C77 C78 C87 C80 C81 C82 C83 C84 C85 C86 C79 C88 compact differential {name} --mode {mode}",
                             f"exit {code}, {len(out)} bytes vs oracle {len(ref)}")
-    s.check(total >= 300 and same == total, f"C89 differential covered {same}/{total} input-mode pairs")
-    # C70, C90: planted failure lines survive verbatim, and every run removes something.
+    s.check(total >= 300 and same == total, f"C70 C71 C72 C73 C74 C75 C76 C77 C78 C79 C80 C81 C82 C83 C84 C85 C86 C87 C88 C135 C171 C177 differential covered {same}/{total} input-mode pairs")
+    # C60 C88, C60 C88: planted failure lines survive verbatim, and every run removes something.
     cases = [(f"family-{n}", d, p, m) for n, (d, p, m) in fams.items()] + [("1mib", big, big_planted, "auto")]
     cases += [(f"buried-{n}", d, p, "auto") for n, d, p in buried]
     for name, data, planted, mode in cases:
@@ -102,11 +102,11 @@ def compact_suite(s, latency):
             out = run(m, data)[1]
             lines = set(out.split(b"\n"))
             missing = [p for p in planted if p not in lines]
-            s.check(not missing, f"C90 recall {name} --mode {m}: {len(planted) - len(missing)}/{len(planted)}",
+            s.check(not missing, f"C60 C88 C136 recall {name} --mode {m}: {len(planted) - len(missing)}/{len(planted)}",
                     repr(missing[:2]))
             s.check(out.count(b"\n") < data.count(b"\n") and b"collapsed" in out,
-                    f"C90 vacuous-truth guard: {name} --mode {m} removed lines")
-    # C70: a line with a guard word is never removed unless an identical copy stays.
+                    f"C60 C88 vacuous-truth guard: {name} --mode {m} removed lines")
+    # C60 C88: a line with a guard word is never removed unless an identical copy stays.
     for name, data in inputs:
         out_lines = set(run("auto", data)[1].split(b"\n"))
         clean = compact_oracle.strip_escapes(data) if hasattr(compact_oracle, "strip_escapes") else data
@@ -114,14 +114,14 @@ def compact_suite(s, latency):
                    if ln and compact_oracle.has_guard(ln, ignore_flags=_compile_cmd(ln))
                    and not _in_generated_hunk(name)]
         missing = [ln for ln in guarded if ln not in out_lines]
-        s.check(not missing, f"C70 guarded lines kept: {name}", repr(missing[:2]))
+        s.check(not missing, f"C60 C88 guarded lines kept: {name}", repr(missing[:2]))
     _compact_fail_open(s, run, fams)
     _compact_hook(s)
     if latency:
         for name, data in [(n, d) for n, (d, _, _) in fams.items()] + [("1mib", big)]:
             p50 = _p50([s.hookc, "compact"], data, 30)
             limit = 15.0 if name == "1mib" else 5.0
-            s.check(p50 < limit, f"C96 compact p50 {name} {p50:.2f} ms < {limit:g} ms")
+            s.check(p50 < limit, f"C142 compact p50 {name} {p50:.2f} ms < {limit:g} ms")
 
 
 def _compile_cmd(line):
@@ -140,19 +140,19 @@ def _compact_fail_open(s, run, fams):
                         ("overlong UTF-8", b"ok\n" * 50 + b"\xc0\xaf\n"), ("NUL byte", b"ok\n" * 50 + b"\x00\n"),
                         ("lone surrogate bytes", b"ok\n" * 50 + b"\xed\xa0\x80\n")):
         code, out, _ = run("auto", data)
-        s.check(code == 0 and out == data, f"C57 filter passes {label} through byte for byte",
+        s.check(code == 0 and out == data, f"C61 C137 filter passes {label} through byte for byte",
                 f"exit {code}, {len(out)} of {len(data)} bytes")
     code, out, err = s.run([s.hookc, "compact", "--mode", "nope"], b"ok\n" * 50)
-    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C56 C98 a bad mode copies stdin and exits 2")
+    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C69 C176 a bad mode copies stdin and exits 2")
     code, out, err = s.run([s.hookc, "compact", "--bogus"], b"ok\n" * 50)
-    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C98 an unknown argument copies stdin and exits 2")
+    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C69 an unknown argument copies stdin and exits 2")
     code, out, err = s.run([s.hookc, "compact", "--bogus", "--hook"], b"{}")
-    s.check(code == 0 and out == b"" and err == b"", "C61 C98 --hook with a bad argument prints nothing and exits 0",
+    s.check(code == 0 and out == b"" and err == b"", "C68 C69 --hook with a bad argument prints nothing and exits 0",
             f"exit {code}, stderr {err[:80]!r}")
     code, out, _ = s.run(["sh", "-c", f"'{s.hookc}' compact >&-"], b"x\n")
-    s.check(code == 1, "C58 filter exits 1 when stdout cannot be written", f"exit {code}")
+    s.check(code == 1, "C62 filter exits 1 when stdout cannot be written", f"exit {code}")
     code, out, _ = s.run([s.hookc, "compact"], fams["make"][0])
-    s.check(code == 0, "C58 filter exits 0 on a clean write")
+    s.check(code == 0, "C62 filter exits 0 on a clean write")
 
 
 def _payload(resp, event="PostToolUse", tool="Bash"):
@@ -183,20 +183,31 @@ def _compact_hook(s):
         ("depth 65", _payload({"stdout": log, "x": json.loads("[" * 62 + "]" * 62)})),
         ("over 4 MiB", _payload({"stdout": log * (MIB4 // len(log) + 1)})),
         ("escapes survive", _payload({"stdout": log, "q": "a\"\\/\b\f\n\r\t\u0001é ", "k": [1, {"z": 0}]})),
+        # Other runtimes' post-tool payloads: none lets a hook replace the output, so the reply is nothing.
+        ("codex PostToolUse, tool_response a string",
+         json.dumps({"session_id": "s", "turn_id": "t", "hook_event_name": "PostToolUse", "tool_name": "Bash",
+                     "tool_input": {"command": "cargo test"}, "tool_response": log}).encode()),
+        ("gemini-cli AfterTool", _payload(good, event="AfterTool", tool="run_shell_command")),
+        ("cursor postToolUse", json.dumps({"hook_event_name": "postToolUse", "tool_name": "Shell",
+                                           "tool_input": {"command": "cargo test"},
+                                           "tool_output": json.dumps(good)}).encode()),
+        ("antigravity PostToolUse", json.dumps({"hookEventName": "PostToolUse",
+                                                "toolCall": {"name": "run_command",
+                                                             "args": {"CommandLine": "cargo test"}}}).encode()),
     ]
     same = 0
     for label, raw in cases:
         code, out, err = s.run([s.hookc, "compact", "--hook"], raw)
         ref = compact_oracle.hook(raw)
-        same += s.check(code == 0 and out == ref and err == b"", f"C59 C60 C61 hook: {label}",
+        same += s.check(code == 0 and out == ref and err == b"", f"C63 C64 C120 C65 C66 C67 C68 hook: {label}",
                         f"exit {code}, {out[:120]!r} vs {ref[:120]!r}")
     code, out, _ = s.run([s.hookc, "compact", "--hook"], cases[0][1].replace(b'"n": 150.0', b'"n": 1.50e2'))
     reply = json.loads(out)["hookSpecificOutput"]
     r = reply["updatedToolOutput"]
     s.check(reply["hookEventName"] == "PostToolUse" and list(r) == list(good) and r["isImage"] is False and
             b'"n":1.50e2' in out and len(r["stdout"]) < len(log) // 10,
-            "C60 C91 the reply keeps every tool_response member in order, numbers as written", out[:200].decode())
-    s.check(same == len(cases), f"C91 hook fail-open cases agree with the model ({same}/{len(cases)})")
+            "C65 C66 C67 C61 C63 C64 C68 C120 the reply keeps every tool_response member in order, numbers as written", out[:200].decode())
+    s.check(same == len(cases), f"C61 C63 C64 C65 C66 C67 C68 C120 C137 hook fail-open cases agree with the model ({same}/{len(cases)})")
 
 
 def _p50(argv, data, n):
@@ -245,6 +256,8 @@ TRACES = {
         _req([{"role": "user", "content": [{"type": "text", "text": "a"}]}, A("b"),
               {"role": "user", "content": [{"type": "text", "text": "c", "cache_control": {"type": "ephemeral"}}]}])),
     "model-change": _trace(_req([U("a")], model="m1"), _req([U("a"), A("b")], model="m2")),
+    "model-nul": _trace(_req([U("a")], model="a\u0000x"), _req([U("a"), A("b")], model="a\u0000y")),
+    "model-not-string": _trace(_req([U("a")], model=5), _req([U("a"), A("b")], model="m")),
     "model-one-side": _trace(_req([U("a")], model="m1"), _req([U("a"), A("b")])),
     "tool-reorder": _trace(_req([U("a")], [T1, T2]), _req([U("a"), A("b")], [T2, T1])),
     "tool-change": _trace(_req([U("a")], [T1, T2]), _req([U("a"), A("b")], [T1])),
@@ -296,17 +309,17 @@ def audit_suite(s, latency):
             want_code, want = audit_oracle.audit(data, preset or "anthropic", r, w)
             got = json.loads(out) if code != 2 else None
             total += 1
-            agree += s.check(code == want_code and _same(got, want), f"C71 C76 C77 C92 audit differential {name} {args[1:]}",
+            agree += s.check(code == want_code and _same(got, want), f"C89 C90 C91 C104 C105 C106 C107 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C108 C109 C110 C111 C113 C114 C116 C117 C118 C138 C171 C178 C180 C182 audit differential {name} {args[1:]}",
                              f"exit {code} vs {want_code}\n     C: {json.dumps(got)[:300]}\n     O: {json.dumps(want)[:300]}")
-    s.check(agree == total and total >= 100, f"C92 audit differential agreed on {agree}/{total} runs")
+    s.check(agree == total and total >= 100, f"C89 C90 C91 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C104 C105 C106 C107 C108 C109 C110 C111 C113 C114 C116 C117 C118 C138 C171 C178 C180 C182 audit differential agreed on {agree}/{total} runs")
     _audit_controls(s, audit_bytes, run)
     if latency:
         for name, data in gen.instruction_files().items():
             p50 = _p50([s.hookc, "prefix-audit", "--check", "-"], data, 20)
-            s.check(p50 < 5.0, f"C96 prefix-audit --check p50 {name} {p50:.2f} ms < 5 ms")
+            s.check(p50 < 5.0, f"C142 prefix-audit --check p50 {name} {p50:.2f} ms < 5 ms")
         for name, data in gen.traces().items():
             p50, mib = _p50([s.hookc, "prefix-audit", "-"], data, 30), len(data) / (1 << 20)
-            s.check(p50 / mib < 25.0, f"C96 prefix-audit p50 {name} {p50 / mib:.2f} ms per MiB < 25")
+            s.check(p50 / mib < 25.0, f"C142 prefix-audit p50 {name} {p50 / mib:.2f} ms per MiB < 25")
 
 
 def _same(a, b):
@@ -324,7 +337,7 @@ def _audit_controls(s, audit_bytes, run):
     rep = lambda data, *a: json.loads(audit_bytes(data, "--json", *a)[1])  # noqa: E731
     stable = rep(tr["stable"])
     s.check(stable["invalidations"] == [] and stable["reuse"] == 1 and stable["cost_multiplier"] == 1,
-            "C93 a stable trace (cache_control moving every turn) has no invalidation, reuse 1", json.dumps(stable)[:300])
+            "C107 C108 C109 C110 C111 C118 a stable trace (cache_control moving every turn) has no invalidation, reuse 1", json.dumps(stable)[:300])
     expect = {"timestamp-in-system": ("system-edit", "timestamp", "system"),
               "tool-reorder": ("tool-reorder", None, "tools[0]"),
               "instructions-prepended": ("history-edit", "timestamp", "messages[0]")}
@@ -333,71 +346,79 @@ def _audit_controls(s, audit_bytes, run):
         inv = r["invalidations"]
         s.check(len(inv) == r["requests"] - 1 and all(i["cause"] == cause and i["volatile"] == vol and
                                                        i["segment"] == seg for i in inv),
-                f"C78 C79 {name}: every turn invalidated, cause {cause}, volatile {vol}, segment {seg}")
-        s.check(r["cost_multiplier"] > 1.5 and r["reuse"] < 0.8, f"C80 {name} costs more than the stable trace",
+                f"C108 C109 C110 {name}: every turn invalidated, cause {cause}, volatile {vol}, segment {seg}")
+        s.check(r["cost_multiplier"] > 1.5 and r["reuse"] < 0.8, f"C111 C117 {name} costs more than the stable trace",
                 f"{r['cost_multiplier']} {r['reuse']}")
         c_stable = audit_bytes(tr["stable"], "--json")[0]
-        s.check(audit_bytes(tr[name], "--json")[0] == 1 and c_stable == 0, f"C83 {name} exits 1, stable exits 0")
+        s.check(audit_bytes(tr[name], "--json")[0] == 1 and c_stable == 0, f"C103 C118 C139 {name} exits 1, stable exits 0")
     r = rep(TRACES["model-change"])
     s.check(r["invalidations"][0]["offset"] == 0 and r["invalidations"][0]["cause"] == "model-change",
-            "C77 C78 a model change resets the prefix to 0")
-    s.check(rep(TRACES["truncated"])["invalidations"] == [], "C77 a request that is a prefix of the last is no loss")
+            "C107 C108 C109 a model change resets the prefix to 0")
+    r = rep(TRACES["model-nul"])
+    s.check([i["cause"] for i in r["invalidations"]] == ["model-change"] and r["invalidations"][0]["offset"] == 0,
+            "C107 C192 models that differ only after a NUL byte are a model change", json.dumps(r)[:300])
+    s.check(rep(TRACES["model-not-string"])["invalidations"] == [], "C192 a non-string model counts as absent")
+    s.check(rep(TRACES["truncated"])["invalidations"] == [], "C107 a request that is a prefix of the last is no loss")
     r = rep(TRACES["system-edit"])
-    s.check(r["invalidations"][0]["volatile"] == "timestamp", "C79 a changed timestamp is named as the cause")
+    s.check(r["invalidations"][0]["volatile"] == "timestamp", "C110 a changed timestamp is named as the cause")
     r = rep(TRACES["uuid-in-message"])
     s.check(r["invalidations"][0]["volatile"] == "uuid" and r["invalidations"][0]["cause"] == "history-edit",
-            "C79 a changed uuid in history is named")
+            "C110 a changed uuid in history is named")
     r = rep(TRACES["single"])
-    s.check(r["reuse"] is None and r["cost_multiplier"] == 1, "C80 one request: reuse null, multiplier 1")
-    s.check(rep(TRACES["empty-messages"])["cost_multiplier"] is None, "C80 nothing to price: multiplier null")
+    s.check(r["reuse"] is None and r["cost_multiplier"] == 1, "C111 C117 one request: reuse null, multiplier 1")
+    s.check(rep(TRACES["empty-messages"])["cost_multiplier"] is None, "C111 C117 nothing to price: multiplier null")
     for label, data in REFUSED.items():
         code, out, err = audit_bytes(data, "--json")
-        s.check(code == 2 and out == b"" and err, f"C72 C75 C83 refused input exits 2 with a reason: {label}",
+        s.check(code == 2 and out == b"" and err, f"C92 C91 C102 C103 C118 refused input exits 2 with a reason: {label}",
                 f"exit {code} {err[:120]!r}")
         code, out, err = audit_bytes(data, "--check")
-        s.check(code == 0 and out == b"", f"C84 --check never exits 2: {label}", f"exit {code}")
+        s.check(code == 0 and out == b"", f"C119 --check never exits 2: {label}", f"exit {code}")
     dup_first = b'{"messages":[],"model":"a","model":"b"}\n{"messages":[]}\n'
     r = rep(dup_first)
-    s.check(r["mode"] == "text", "C71 a first line repeating a top-level key is not a trace", json.dumps(r)[:200])
+    s.check(r["mode"] == "text", "C89 C90 a first line repeating a top-level key is not a trace", json.dumps(r)[:200])
     edge = b"# rules\n" + b"x" * (MIB4 - 8)
-    s.check(audit_bytes(edge, "--json")[0] == 0, "C72 an instruction file of exactly 4 MiB is audited")
+    s.check(audit_bytes(edge, "--json")[0] == 0, "C92 an instruction file of exactly 4 MiB is audited")
     code, out, err = run("/nonexistent/CLAUDE.md")
-    s.check(code == 2 and out == b"" and err, "C83 an unreadable file exits 2, never a clean report")
+    s.check(code == 2 and out == b"" and err, "C103 C118 an unreadable file exits 2, never a clean report")
     code, out, err = run("/nonexistent/CLAUDE.md", "--check")
-    s.check(code == 0 and out == b"", "C84 --check exits 0 on an unreadable file")
+    s.check(code == 0 and out == b"", "C119 C139 --check exits 0 on an unreadable file")
     files = gen.instruction_files()
     code, out, err = audit_bytes(files["timestamp"], "--check")
-    s.check(code == 1 and out == b"" and b"volatile span" in err, "C84 --check: findings on stderr, exit 1", err)
+    s.check(code == 1 and out == b"" and b"volatile span" in err, "C119 --check: findings on stderr, exit 1", err)
     code, out, err = audit_bytes(files["clean"], "--check")
-    s.check(code == 0 and out == b"" and err == b"", "C84 --check: a clean file is silent, exit 0")
+    s.check(code == 0 and out == b"" and err == b"", "C119 --check: a clean file is silent, exit 0")
     r = rep(files["clean"])
     s.check(r["findings"] == [] and r["stable_prefix_bytes"] == len(files["clean"]),
-            "C73 hand-written dates are not volatile")
+            "C94 C95 C96 C97 C98 C99 hand-written dates are not volatile")
     r = rep(files["tail-only"])
     s.check(r["stable_prefix_bytes"] == r["findings"][0]["offset"] > len(files["tail-only"]) // 2,
-            "C74 stable_prefix_bytes is the first span's offset")
+            "C93 C100 C101 stable_prefix_bytes is the first span's offset")
     for kind in ("timestamp", "uuid", "epoch", "pid", "tmp-path", "git-status"):
         r = rep(files[kind])
         want = 4 if kind == "git-status" else 3
         s.check(r["findings"] and r["findings"][0]["kind"] == kind and r["findings"][0]["line"] == want,
-                f"C73 C74 an injected {kind} is found on line {want}", json.dumps(r["findings"][:1]))
+                f"C94 C95 C96 C97 C98 C99 C93 C100 C101 an injected {kind} is found on line {want}", json.dumps(r["findings"][:1]))
     code, out, _ = audit_bytes(files["uuid"])
-    s.check(code == 1 and b"3:" in out and b"uuid" in out, "C82 text report names line, kind and text")
+    s.check(code == 1 and b"3:" in out and b"uuid" in out, "C115 C116 C117 C165 text report names line, kind and text")
     code, out, _ = audit_bytes(gen.traces()["tool-reorder"])
-    s.check(code == 1 and b"tool-reorder" in out and b"cost" in out, "C82 trace text report")
+    s.check(code == 1 and b"tool-reorder" in out and b"cost" in out, "C115 C116 C117 C166 trace text report")
+    _, js, _ = audit_bytes(gen.traces()["tool-reorder"], "--json")
+    unc = json.loads(js)["uncached_bytes"]
+    s.check(f"uncached {unc} bytes (~{unc // 4} tokens)".encode() in out,
+            "C112 the token figure is bytes / 4, beside the byte count the ratios use", out[-300:].decode())
     for args in (["--pricing", "nope"], ["--read", "-1"], ["--write", "0"], ["--pricing", "openai", "--read", "1"],
                  ["--bogus"], []):
         code, out, err = s.run([s.hookc, "prefix-audit", *args] + (["-"] if args else []), b"x")
-        s.check(code == 2 and b"usage" in err, f"C83 bad arguments exit 2: {args}")
+        s.check(code == 2 and b"usage" in err, f"C103 C118 bad arguments exit 2: {args}")
     r = rep(TRACES["append-only"], "--read", "0.2")
-    s.check(r["pricing"] == {"name": "custom", "read": 0.2, "write": 1.25}, "C81 --read alone keeps the anthropic write")
+    s.check(r["pricing"] == {"name": "custom", "read": 0.2, "write": 1.25}, "C113 C114 --read alone keeps the anthropic write")
     for preset, rw in (("anthropic", (0.1, 1.25)), ("openai", (0.1, 1.0)), ("gemini", (0.1, 1.0))):
         p = rep(TRACES["append-only"], "--pricing", preset)["pricing"]
-        s.check((p["name"], p["read"], p["write"]) == (preset,) + rw, f"C81 preset {preset}")
+        s.check((p["name"], p["read"], p["write"]) == (preset,) + rw, f"C113 C114 preset {preset}")
 
 
 def compat_suite(s, write):
-    """C54, C94: an entry named like a subcommand still gates, because a run-mode line holds `--`."""
+    """C3 C140: an entry named like a subcommand still gates, because a run-mode line holds `--`."""
     cfg = os.path.join(s.tmp, "compat.toml")
     write(cfg, '[compact]\nfield = "command"\ncontains = ["rm "]\n[prefix-audit]\nfield = "command"\n'
                'contains = ["rm "]\n')
@@ -413,6 +434,6 @@ def compat_suite(s, write):
             code, out, err = s.run([s.hookc, name, "--"] + hook, raw, env=env)
             ran = os.path.exists(sent)
             s.check(code == 0 and ran == should_run and out == (b"hook-out\n" if should_run else b""),
-                    f"C54 C94 entry named {name} still gates ({cmd!r} -> {'run' if should_run else 'skip'})")
+                    f"C3 entry named {name} still gates ({cmd!r} -> {'run' if should_run else 'skip'})")
     code, out, _ = s.run([s.hookc, "--version"])
-    s.check(out == b"hookc 0.2.1\n", "C54 version 0.2.1")
+    s.check(out == b"hookc 0.3.0\n", "C3 version 0.3.0")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (C48, C95)."""
+"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (T4, T13, T17: claims C132 C141 C145 C172)."""
 import os
 import shutil
 import subprocess
@@ -16,18 +16,45 @@ MUTANTS = [
     ("trigger", "hookc.c", "if (regcomp(&re, e->regex.v[i], REG_EXTENDED | REG_NOSUB) != 0) return 1;",
      "if (regcomp(&re, e->regex.v[i], REG_NOSUB) != 0) return 1;"),
     ("trigger", "hookc.c", "listed |= jstr_is(tool, e->tools.v[i]);", "listed = 1;"),
-    ("trigger", "hookc.c", "if (e->event && !jstr_is(ev, e->event)) goto out;", ""),
+    ("trigger", "hookc.c", "if (e->event && kind_parse(e->event) != row->kind && strcmp(e->event, row->event) != 0) goto out;", ""),
+    ("event", "hookc.c", "if (e->event && kind_parse(e->event) != row->kind && strcmp(e->event, row->event) != 0) goto out;",
+     "if (e->event && kind_parse(e->event) != row->kind) goto out;"),
     ("trigger", "json.c", "dup = key_cmp(&v[i - 1], &v[i]) == 0;", "dup = 0;"),
     ("trigger", "json.c", "if (cp >= 0xDC00 && cp <= 0xDFFF) goto fail;", ""),
     ("fail-open", "hookc.c", "if (json_parse(buf, len, &root) != 0) return RUN;", "if (json_parse(buf, len, &root) != 0) return SKIP;"),
     ("fail-open", "hookc.c", "if (oversized || !cfg_path || !name) return RUN;", "if (!cfg_path || !name) return RUN;"),
     ("fail-open", "hookc.c", "if (config_load(cfg_path, &cfg, err, sizeof(err)) != 0) return RUN;",
      "if (config_load(cfg_path, &cfg, err, sizeof(err)) != 0) return SKIP;"),
-    ("fail-open", "hookc.c", 'if (!tool_event && !jstr_is(ev, "UserPromptSubmit")) goto out;',
-     'if (!tool_event && !jstr_is(ev, "UserPromptSubmit")) { d = SKIP; goto out; }'),
+    ("fail-open", "hookc.c", "if (!(row = event_resolve(root, e->runtime, field))) goto out;",
+     "if (!(row = event_resolve(root, e->runtime, field))) { d = SKIP; goto out; }"),
     ("fail-open", "hookc.c", "int d = e ? decide_payload(buf, len, e) : RUN;", "int d = e ? decide_payload(buf, len, e) : SKIP;"),
-    ("fail-open", "hookc.c", "if (field->type != J_STR || memchr(field->str, '\\0', field->len)) goto out;",
-     "if (field->type != J_STR) goto out;"),
+    ("fail-open", "runtime.c", "if (cur->type != J_STR || memchr(cur->str, '\\0', cur->len)) return P_DOUBT;",
+     "if (cur->type != J_STR) return P_DOUBT;"),
+    ("rows", "runtime.c", "if (json_member(root, r->event_key, &ev) != 1 || !jstr_is(ev, r->event)) continue;",
+     "if (json_member(root, r->event_key, &ev) != 1 || ev->type != J_STR) continue;"),
+    ("rows", "runtime.c", "if (runtime && strcmp(runtime, r->runtime) != 0) continue;", ""),
+    ("rows", "runtime.c", "if (hit && !rows_agree(hit, r, field)) return NULL;", ""),
+    # Dropping the tool comparison alone is an equivalent mutant: no two rows share kind and field paths but differ
+    # in tool path. Agreement on kind alone is not: a payload holding both event members then reads the first row.
+    ("rows", "runtime.c", "if (a->kind != b->kind || !same_str(a->tool, b->tool)) return 0;",
+     "if (a->kind == b->kind) return 1;"),
+    ("rows", "runtime.c", "if (cur->type != J_OBJ || json_has_dup_keys(cur) != 0) return P_DOUBT;",
+     "if (cur->type != J_OBJ) return P_DOUBT;"),
+    ("paths", "hookc.c", "for (int k = 0; k < MAX_PATHS && row->field[field][k]; k++) {",
+     "for (int k = 0; k < 1 && row->field[field][k]; k++) {"),
+    ("paths", "hookc.c", "if (r == P_DOUBT) goto out;", "if (r == P_DOUBT) continue;"),
+    ("paths", "hookc.c", "for (int k = 0; k < n; k++)", "for (int k = 0; k < 1; k++)"),
+    ("paths", "hookc.c", "if (row->tool && e->has_tools) {",
+     "if (!row->tool && e->has_tools) { d = SKIP; goto out; }\n    if (row->tool && e->has_tools) {"),
+    ("skip-out", "hookc.c", "if (d == SKIP && e->skip_stdout && e->skip_stdout[0] && write_all(",
+     "if (d == SKIP && e->skip_stdout && e->skip_stdout[0] && 0 && write_all("),
+    ("config", "config.c", "access(legacy, F_OK) == 0 && strlen(legacy) < cap) {", "0) {"),
+    ("config", "config.c", "if (xdg && xdg[0] == '/')", "if (xdg && xdg[0])"),
+    ("config", "config.c", "if (e->runtime && !runtime_find(e->runtime))", "if (0)"),
+    ("config", "runtime.c", "if ((!runtime || strcmp(runtime, EVENT_ROWS[i].runtime) == 0) && strcmp(event, EVENT_ROWS[i].event) == 0)",
+     "if (strcmp(event, EVENT_ROWS[i].event) == 0)"),
+    ("init", "settings.c", '!(json_member(named, "enabled", &hooks) == 1 && hooks->type == J_FALSE)', "1"),
+    ("init", "settings.c", "} else if (rt->layout != L_GROUPED) {", "} else if (0) {"),
     ("fail-open", "json.c", "if (!valid_utf8(b, len)) return -1;", ""),
     ("fail-open", "json.c", "if (++ps->depth > JSON_MAX_DEPTH) return -1;", "if (++ps->depth > JSON_MAX_DEPTH + 1) return -1;"),
     ("fail-open", "config.c", 'if (!bit) return fail(r, "unknown key %s", key);',
@@ -60,8 +87,8 @@ MUTANTS = [
     ("patterns", "audit.c", "m->end = nl ? (size_t)(nl - s) : n;", "m->end = p + 3;"),
     ("lcp", "audit.c", "while (L < m && prev.c.p[L] == cur.c.p[L]) L++;", "while (L + 1 < m && prev.c.p[L] == cur.c.p[L]) L++;"),
     ("lcp", "audit.c", 'json_emit(&r->c, v, "cache_control");', "json_emit(&r->c, v, NULL);"),
-    ("lcp", "audit.c", "int model_change = prev.model && cur.model && strcmp(prev.model, cur.model) != 0;",
-     "int model_change = 0;"),
+    ("lcp", "audit.c", "int model_change = prev.model && cur.model &&",
+     "int model_change = 0 &&"),
     ("lcp", "audit.c", 'cause = re ? "tool-reorder" : "tool-change";', 'cause = re ? "tool-change" : "tool-reorder";'),
     ("cost", "audit.c", "t.actual += o->price.read * (double)L + o->price.write * (double)(cn - L);",
      "t.actual += o->price.write * (double)L + o->price.read * (double)(cn - L);"),
@@ -70,11 +97,15 @@ MUTANTS = [
     ("refusal", "audit.c",
      "} else if (text.n > MAX_STDIN || (text.n && (memchr(text.p, '\\0', text.n) || !utf8_valid(text.p, text.n)))) {",
      "} else if (text.n > MAX_STDIN || (text.n && (!utf8_valid(text.p, text.n)))) {"),
+    ("audit", "audit.c", "(prev.model_len != cur.model_len || memcmp(prev.model, cur.model, cur.model_len) != 0)",
+     "strcmp(prev.model, cur.model) != 0"),
+    ("settings", "settings.c", 'if (len > MAX_SETTINGS) fprintf(stderr, "hookc: %s is over 4 MiB, skipped\\n", label);', ""),
+    ("bench", "bench.c", "if (np == MAX_PAYLOADS) {", "if (0) {"),
 ]
 
 
 def build(src, out):
-    common = [os.path.join(src, f) for f in ("json.c", "config.c", "settings.c")]
+    common = [os.path.join(src, f) for f in ("json.c", "config.c", "settings.c", "runtime.c")]
     for prog, mains in (("hookc", ("hookc.c", "compact.c", "audit.c")), ("hook-bench", ("bench.c",))):
         cmd = ["cc"] + FLAGS + ["-o", os.path.join(out, prog)] + [os.path.join(src, m) for m in mains] + common + ["-lm"]
         subprocess.run(cmd, check=True, capture_output=True)

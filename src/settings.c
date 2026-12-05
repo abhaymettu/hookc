@@ -1,6 +1,7 @@
 #include "settings.h"
 
 #include "json.h"
+#include "runtime.h"
 
 #include <limits.h>
 #include <regex.h>
@@ -33,6 +34,7 @@ static char *read_file(const char *path, size_t *len) {
     fclose(f);
     if (!buf || n > MAX_SETTINGS) {
         free(buf);
+        *len = n;
         return NULL;
     }
     *len = n;
@@ -114,13 +116,14 @@ static int name_taken(const hook *list, const char *name) {
     return 0;
 }
 
-static void add_hook(hook **head, const char *source, const char *event, const char *matcher, const char *command,
-                     double timeout) {
+static void add_hook(hook **head, const char *runtime, const char *source, const char *event, const char *matcher,
+                     const char *command, double timeout) {
     hook *h = calloc(1, sizeof(*h));
     if (!h) {
         perror("calloc");
         exit(1);
     }
+    h->runtime = runtime;
     h->source = dup_s(source);
     h->event = dup_s(event);
     h->matcher = dup_s(matcher);
@@ -129,7 +132,8 @@ static void add_hook(hook **head, const char *source, const char *event, const c
     if (!parse_hookc_line(command, &h->name, &h->real)) {
         h->real = dup_s(command);
         for (const hook *g = *head; g; g = g->next) {
-            if (!strcmp(g->event, event) && !strcmp(g->matcher, matcher) && !strcmp(g->command, command)) {
+            if (g->runtime == runtime && !strcmp(g->event, event) && !strcmp(g->matcher, matcher) &&
+                !strcmp(g->command, command)) {
                 h->name = dup_s(g->name);
                 break;
             }
@@ -152,10 +156,38 @@ static void add_hook(hook **head, const char *source, const char *event, const c
     *tail = h;
 }
 
-static void collect_file(hook **head, const char *path, const char *label) {
-    size_t len;
+/* One command handler {type?, command, timeout?}; `typed` requires type "command" when type is present. */
+static void add_handler(hook **head, const runtime_info *rt, const char *label, const char *event, const char *matcher,
+                        const jnode *hk) {
+    const jnode *type, *cmd, *to;
+    if (hk->type != J_OBJ) return;
+    if (json_member(hk, "type", &type) == 1 && (type->type != J_STR || strcmp(type->str, "command"))) return;
+    if (json_member(hk, "command", &cmd) != 1 || cmd->type != J_STR || !cmd->str[0]) return;
+    double timeout = (json_member(hk, "timeout", &to) == 1 && to->type == J_NUM) ? atof(to->str) : 0;
+    add_hook(head, rt->name, label, event, matcher, cmd->str, timeout);
+}
+
+/* The handlers of one event array: grouped {matcher, hooks[]} elements, flat handlers, or (named layout) either. */
+static void add_event(hook **head, const runtime_info *rt, const char *label, const jnode *ev) {
+    if (ev->type != J_ARR) return;
+    for (const jnode *grp = ev->child; grp; grp = grp->next) {
+        const jnode *m, *list;
+        const char *matcher = (json_member(grp, "matcher", &m) == 1 && m->type == J_STR) ? m->str : "";
+        if (rt->layout != L_FLAT && json_member(grp, "hooks", &list) == 1 && list->type == J_ARR) {
+            for (const jnode *hk = list->child; hk; hk = hk->next) add_handler(head, rt, label, ev->key, matcher, hk);
+        } else if (rt->layout != L_GROUPED) {
+            add_handler(head, rt, label, ev->key, matcher, grp);
+        }
+    }
+}
+
+static void collect_file(hook **head, const runtime_info *rt, const char *path, const char *label) {
+    size_t len = 0;
     char *buf = read_file(path, &len);
-    if (!buf) return;
+    if (!buf) {
+        if (len > MAX_SETTINGS) fprintf(stderr, "hookc: %s is over 4 MiB, skipped\n", label);
+        return;
+    }
     jnode *root;
     if (json_parse(buf, len, &root) != 0) {
         fprintf(stderr, "hookc: %s is not valid JSON, skipped\n", label);
@@ -164,41 +196,34 @@ static void collect_file(hook **head, const char *path, const char *label) {
     }
     free(buf);
     const jnode *hooks;
-    if (json_member(root, "hooks", &hooks) == 1 && hooks->type == J_OBJ) {
-        for (const jnode *ev = hooks->child; ev; ev = ev->next) {
-            if (ev->type != J_ARR) continue;
-            for (const jnode *grp = ev->child; grp; grp = grp->next) {
-                const jnode *m, *list;
-                const char *matcher = (json_member(grp, "matcher", &m) == 1 && m->type == J_STR) ? m->str : "";
-                if (json_member(grp, "hooks", &list) != 1 || list->type != J_ARR) continue;
-                for (const jnode *hk = list->child; hk; hk = hk->next) {
-                    const jnode *type, *cmd, *to;
-                    if (json_member(hk, "type", &type) != 1 || type->type != J_STR || strcmp(type->str, "command"))
-                        continue;
-                    if (json_member(hk, "command", &cmd) != 1 || cmd->type != J_STR || !cmd->str[0]) continue;
-                    double timeout = (json_member(hk, "timeout", &to) == 1 && to->type == J_NUM) ? atof(to->str) : 0;
-                    add_hook(head, label, ev->key, matcher, cmd->str, timeout);
-                }
-            }
-        }
+    if (rt->layout == L_NAMED) {
+        for (const jnode *named = root->type == J_OBJ ? root->child : NULL; named; named = named->next)
+            if (named->type == J_OBJ && !(json_member(named, "enabled", &hooks) == 1 && hooks->type == J_FALSE))
+                for (const jnode *ev = named->child; ev; ev = ev->next) add_event(head, rt, label, ev);
+    } else if (json_member(root, "hooks", &hooks) == 1 && hooks->type == J_OBJ) {
+        for (const jnode *ev = hooks->child; ev; ev = ev->next) add_event(head, rt, label, ev);
     }
     json_free(root);
 }
 
-hook *settings_collect(void) {
+hook *settings_collect(const char *runtime) {
     hook *head = NULL;
-    char path[PATH_MAX];
-    const char *cfg = getenv("CLAUDE_CONFIG_DIR");
+    char path[PATH_MAX], label[PATH_MAX];
     const char *home = getenv("HOME");
-    if (cfg && cfg[0]) {
-        snprintf(path, sizeof(path), "%s/settings.json", cfg);
-        collect_file(&head, path, path);
-    } else if (home && home[0]) {
-        snprintf(path, sizeof(path), "%s/.claude/settings.json", home);
-        collect_file(&head, path, "~/.claude/settings.json");
+    for (size_t i = 0; i < N_RUNTIMES; i++) {
+        const runtime_info *rt = &RUNTIMES[i];
+        if (runtime && strcmp(runtime, rt->name) != 0) continue;
+        const char *dir = rt->dir_env ? getenv(rt->dir_env) : NULL;
+        if (dir && dir[0]) {
+            snprintf(path, sizeof(path), "%s/%s", dir, rt->user_file);
+            collect_file(&head, rt, path, path);
+        } else if (home && home[0]) {
+            snprintf(path, sizeof(path), "%s/%s/%s", home, rt->home_dir, rt->user_file);
+            snprintf(label, sizeof(label), "~/%s/%s", rt->home_dir, rt->user_file);
+            collect_file(&head, rt, path, label);
+        }
+        for (int k = 0; k < 3 && rt->project[k]; k++) collect_file(&head, rt, rt->project[k], rt->project[k]);
     }
-    collect_file(&head, ".claude/settings.json", ".claude/settings.json");
-    collect_file(&head, ".claude/settings.local.json", ".claude/settings.local.json");
     return head;
 }
 
@@ -299,20 +324,24 @@ int find_program(const char *argv0, const char *prog, char *out, size_t cap) {
     return 0;
 }
 
-int matcher_selects(const char *matcher, const char *tool) {
+static int matcher_match(const char *matcher, const char *s, int anchored) {
     if (!matcher[0] || strcmp(matcher, "*") == 0) return 1;
     size_t cap = strlen(matcher) + 8;
     char *pat = malloc(cap);
     if (!pat) return 0;
-    snprintf(pat, cap, "^(%s)$", matcher);
+    snprintf(pat, cap, anchored ? "^(%s)$" : "(%s)", matcher);
     regex_t re;
     int ok = 0;
     if (regcomp(&re, pat, REG_EXTENDED | REG_NOSUB) == 0) {
-        ok = regexec(&re, tool, 0, NULL, 0) == 0;
+        ok = regexec(&re, s, 0, NULL, 0) == 0;
         regfree(&re);
     } else {
-        ok = strcmp(matcher, tool) == 0;
+        ok = anchored ? strcmp(matcher, s) == 0 : strstr(s, matcher) != NULL;
     }
     free(pat);
     return ok;
 }
+
+int matcher_selects(const char *matcher, const char *tool) { return matcher_match(matcher, tool, 1); }
+
+int matcher_finds(const char *matcher, const char *command) { return matcher_match(matcher, command, 0); }

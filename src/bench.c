@@ -1,7 +1,8 @@
-/* hook-bench: time the command hooks in settings.json on sample payloads, directly and (--wrap) through hookc. A hook
+/* hook-bench: time the command hooks in each runtime's hook configs on sample payloads, directly and (--wrap) through hookc. A hook
  * that fails on a sample is refused, never timed; a wrapped run whose output differs from the direct run is a
  * mismatch. Either makes hook-bench exit 1. */
 #include "json.h"
+#include "runtime.h"
 #include "settings.h"
 
 #include <errno.h>
@@ -22,12 +23,15 @@ extern char **environ;
 
 #define DEFAULT_RUNS 20
 #define DEFAULT_TIMEOUT_S 10.0
-#define MAX_SAMPLES 64
+#define MAX_PAYLOADS 128
+#define MAX_SAMPLES (2 * MAX_PAYLOADS) /* the other half holds the built-in samples of every runtime */
 
 typedef struct {
+    const char *runtime; /* NULL for a recorded payload: any runtime with a row for its event */
     char *label;
     char *event;
     char *tool; /* NULL for an event without a tool */
+    char *cmd;  /* the command of an event without a tool, which its matcher is tested against; else NULL */
     char *path; /* payload file */
 } sample;
 
@@ -89,52 +93,110 @@ static void json_escape(char *o, size_t cap, const char *s) {
     o[n] = '\0';
 }
 
-static int add_sample(sample *s, int *ns, const char *label, const char *event, const char *tool, const char *body,
-                      size_t len) {
-    if (*ns >= MAX_SAMPLES) return -1;
+static int add_sample(sample *s, int *ns, const char *runtime, const char *label, const char *event, const char *tool,
+                      const char *cmd, const char *body, size_t len) {
+    if (*ns >= MAX_SAMPLES) {
+        fputs("hook-bench: too many samples\n", stderr);
+        return -1;
+    }
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/payload-%d.json", tmpdir, *ns);
     FILE *f = fopen(path, "wb");
     if (!f || fwrite(body, 1, len, f) != len || fclose(f) != 0) die(path);
     sample *x = &s[(*ns)++];
+    x->runtime = runtime;
     x->label = strdup(label);
     x->event = strdup(event);
     x->tool = tool ? strdup(tool) : NULL;
+    x->cmd = !tool && cmd ? strdup(cmd) : NULL;
     x->path = strdup(path);
     return 0;
 }
 
-/* The built-in payloads: everyday calls a guard hook should let through. */
+typedef struct {
+    const char *path, *value;
+} pv;
+
+/* A JSON object from (dotted path, string value) pairs; pairs sharing a prefix are adjacent. */
+static void emit_object(char *o, size_t cap, size_t *n, const pv *p, int np, int depth) {
+    *n += (size_t)snprintf(o + *n, cap - *n, "{");
+    for (int i = 0; i < np && *n < cap;) {
+        const char *k = p[i].path;
+        for (int d = 0; d < depth; d++) k = strchr(k, '.') + 1;
+        size_t kl = strcspn(k, ".");
+        *n += (size_t)snprintf(o + *n, cap - *n, "%s\"%.*s\":", i ? "," : "", (int)kl, k);
+        if (!k[kl]) {
+            char ev[4 * PATH_MAX];
+            json_escape(ev, sizeof(ev), p[i].value);
+            *n += (size_t)snprintf(o + *n, cap - *n, "\"%s\"", ev);
+            i++;
+            continue;
+        }
+        int j = i;
+        while (j < np) {
+            const char *q = p[j].path;
+            for (int d = 0; d < depth; d++) q = strchr(q, '.') + 1;
+            if (strncmp(q, k, kl) != 0 || q[kl] != '.') break;
+            j++;
+        }
+        emit_object(o, cap, n, p + i, j - i, depth + 1);
+        i = j;
+    }
+    if (*n < cap) *n += (size_t)snprintf(o + *n, cap - *n, "}");
+}
+
+typedef struct {
+    const char *label, *tool, *value;
+    int field;
+} want_t;
+
+/* The built-in payloads, per runtime and built from its rows: everyday calls a guard hook should let through. */
 static void builtin_samples(sample *s, int *ns, const char *transcript) {
-    char cwd[PATH_MAX], ecwd[2 * PATH_MAX], etr[2 * PATH_MAX], body[16384 + 6 * PATH_MAX];
+    char cwd[PATH_MAX], readme[PATH_MAX + 16], notes[PATH_MAX + 16], body[16384 + 8 * PATH_MAX];
     if (!getcwd(cwd, sizeof(cwd))) die("getcwd");
-    json_escape(ecwd, sizeof(ecwd), cwd);
-    json_escape(etr, sizeof(etr), transcript);
-    static const struct {
-        const char *label, *event, *tool, *rest, *after_cwd; /* rest, then cwd and after_cwd when set */
-    } defs[] = {
-        {"Bash: ls -la", "PreToolUse", "Bash",
-         "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls -la\",\"description\":\"List files\"}", NULL},
-        {"Bash: git status", "PreToolUse", "Bash",
-         "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"git status\",\"description\":\"Show status\"}", NULL},
-        {"Read", "PreToolUse", "Read", "\"tool_name\":\"Read\",\"tool_input\":{\"file_path\":\"", "/README.md\"}"},
-        {"Edit", "PreToolUse", "Edit",
-         "\"tool_name\":\"Edit\",\"tool_input\":{\"file_path\":\"",
-         "/notes.txt\",\"old_string\":\"draft\",\"new_string\":\"final\"}"},
-        {"Bash: ls -la (after)", "PostToolUse", "Bash",
-         "\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"ls -la\"},\"tool_response\":{\"stdout\":\"README.md\\n\","
-         "\"stderr\":\"\",\"interrupted\":false}", NULL},
-        {"prompt", "UserPromptSubmit", NULL, "\"prompt\":\"what does this function return\"", NULL},
-    };
-    for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
-        char rest[8192 + 2 * PATH_MAX];
-        snprintf(rest, sizeof(rest), "%s%s%s", defs[i].rest, defs[i].after_cwd ? ecwd : "",
-                 defs[i].after_cwd ? defs[i].after_cwd : "");
-        int n = snprintf(body, sizeof(body),
-                         "{\"session_id\":\"hook-bench\",\"transcript_path\":\"%s\",\"cwd\":\"%s\","
-                         "\"permission_mode\":\"default\",\"hook_event_name\":\"%s\",%s}",
-                         etr, ecwd, defs[i].event, rest);
-        add_sample(s, ns, defs[i].label, defs[i].event, defs[i].tool, body, (size_t)n);
+    snprintf(readme, sizeof(readme), "%s/README.md", cwd);
+    snprintf(notes, sizeof(notes), "%s/notes.txt", cwd);
+    for (size_t r = 0; r < N_EVENT_ROWS; r++) {
+        const event_row *row = &EVENT_ROWS[r];
+        const runtime_info *rt = runtime_find(row->runtime);
+        int camel = strcmp(row->event_key, "hook_event_name") != 0;
+        want_t want[5];
+        int nw = 0;
+        if (row->kind == KIND_PROMPT) {
+            want[nw++] = (want_t){"prompt", NULL, "what does this function return", F_PROMPT};
+        } else if (row->tool) {
+            if (rt->shell_tool) {
+                want[nw++] = (want_t){"ls -la", rt->shell_tool, "ls -la", F_COMMAND};
+                if (row->kind == KIND_PRE_TOOL)
+                    want[nw++] = (want_t){"git status", rt->shell_tool, "git status", F_COMMAND};
+            }
+            if (row->kind == KIND_PRE_TOOL && rt->read_tool && row->field[F_FILE_PATH][0])
+                want[nw++] = (want_t){"read", rt->read_tool, readme, F_FILE_PATH};
+            if (row->kind == KIND_PRE_TOOL && rt->edit_tool && row->field[F_FILE_PATH][0])
+                want[nw++] = (want_t){"edit", rt->edit_tool, notes, F_FILE_PATH};
+        } else if (row->field[F_COMMAND][0]) {
+            want[nw++] = (want_t){"ls -la", NULL, "ls -la", F_COMMAND};
+            want[nw++] = (want_t){"git status", NULL, "git status", F_COMMAND};
+        } else if (row->field[F_FILE_PATH][0]) {
+            want[nw++] = (want_t){"read", NULL, readme, F_FILE_PATH};
+        }
+        for (int w = 0; w < nw; w++) {
+            if (!row->field[want[w].field][0]) continue;
+            pv p[8];
+            int np = 0;
+            p[np++] = (pv){camel ? "conversationId" : "session_id", "hook-bench"};
+            p[np++] = (pv){camel ? "transcriptPath" : "transcript_path", transcript};
+            p[np++] = (pv){"cwd", cwd};
+            p[np++] = (pv){row->event_key, row->event};
+            if (want[w].tool) p[np++] = (pv){row->tool, want[w].tool};
+            p[np++] = (pv){row->field[want[w].field][0], want[w].value};
+            size_t n = 0;
+            emit_object(body, sizeof(body), &n, p, np, 0);
+            char label[256];
+            snprintf(label, sizeof(label), "%s %s: %s", row->runtime, row->event, want[w].label);
+            add_sample(s, ns, row->runtime, label, row->event, want[w].tool,
+                       want[w].field == F_COMMAND ? want[w].value : NULL, body, n);
+        }
     }
 }
 
@@ -142,17 +204,21 @@ static int user_sample(sample *s, int *ns, const char *file) {
     size_t len;
     char *body = slurp(file, &len);
     jnode *root = NULL;
-    const jnode *ev, *tool;
-    if (!body || json_parse(body, len, &root) != 0 || json_member(root, "hook_event_name", &ev) != 1 ||
-        ev->type != J_STR) {
-        fprintf(stderr, "hook-bench: %s: not a hook payload (JSON with hook_event_name)\n", file);
+    const jnode *tool;
+    const event_row *row = NULL;
+    if (!body || json_parse(body, len, &root) != 0 || root->type != J_OBJ ||
+        !(row = event_resolve(root, NULL, F_COMMAND))) {
+        fprintf(stderr, "hook-bench: %s: not a hook payload (JSON whose event a runtime row names)\n", file);
         free(body);
         json_free(root);
         return -1;
     }
-    const char *t = (json_member(root, "tool_name", &tool) == 1 && tool->type == J_STR) ? tool->str : NULL;
+    const char *t = row->tool && path_resolve(root, row->tool, &tool) == P_STRING ? tool->str : NULL;
+    const jnode *cmd;
+    const char *c = !row->tool && row->field[F_COMMAND][0] && path_resolve(root, row->field[F_COMMAND][0], &cmd) == P_STRING
+                        ? cmd->str : NULL;
     const char *base = strrchr(file, '/') ? strrchr(file, '/') + 1 : file;
-    int rc = add_sample(s, ns, base, ev->str, t, body, len);
+    int rc = add_sample(s, ns, NULL, base, row->event, t, c, body, len);
     free(body);
     json_free(root);
     return rc;
@@ -245,11 +311,12 @@ static double percentile(double *v, size_t n, double q) {
 static int bench_hook(const hook *h, sample *s, int ns, int runs, int wrap, const char *hookc_path) {
     int sel[MAX_SAMPLES], nsel = 0;
     for (int i = 0; i < ns; i++) {
-        if (strcmp(s[i].event, h->event) != 0) continue;
-        if (s[i].tool && !matcher_selects(h->matcher, s[i].tool)) continue;
+        if (strcmp(s[i].event, h->event) != 0 || (s[i].runtime && strcmp(s[i].runtime, h->runtime) != 0)) continue;
+        if (s[i].tool ? !matcher_selects(h->matcher, s[i].tool) : s[i].cmd && !matcher_finds(h->matcher, s[i].cmd))
+            continue;
         sel[nsel++] = i;
     }
-    printf("\n%s  %s%s%s\n", h->name, h->event, h->matcher[0] ? " " : "", h->matcher);
+    printf("\n%s  %s %s%s%s\n", h->name, h->runtime, h->event, h->matcher[0] ? " " : "", h->matcher);
     if (!nsel) {
         printf("  skipped: no sample payload for this event and matcher\n");
         return 0;
@@ -322,8 +389,8 @@ static int bench_hook(const hook *h, sample *s, int ns, int runs, int wrap, cons
 
 static void usage(FILE *f) {
     fputs("usage: hook-bench [-n runs] [--wrap] [--payload FILE]... [--hookc PATH]\n"
-          "  Times each command hook in ~/.claude/settings.json, .claude/settings.json and\n"
-          "  .claude/settings.local.json on sample payloads; prints p50 and p95 wall time.\n"
+          "  Times each command hook in the agent runtimes' hook configs (claude-code, codex,\n"
+          "  gemini-cli, cursor, antigravity) on sample payloads; prints p50 and p95 wall time.\n"
           "  --wrap  also time each hook through hookc and require identical output\n",
           f);
 }
@@ -335,6 +402,7 @@ static void cleanup(sample *s, int ns, const char *transcript) {
         free(s[i].label);
         free(s[i].event);
         free(s[i].tool);
+        free(s[i].cmd);
         free(s[i].path);
     }
     unlink(transcript);
@@ -359,7 +427,11 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(argv[i], "--wrap")) {
             wrap = 1;
-        } else if (!strcmp(argv[i], "--payload") && i + 1 < argc && np < MAX_SAMPLES - 8) {
+        } else if (!strcmp(argv[i], "--payload") && i + 1 < argc) {
+            if (np == MAX_PAYLOADS) {
+                fprintf(stderr, "hook-bench: at most %d --payload files\n", MAX_PAYLOADS);
+                return 2;
+            }
             payloads[np++] = argv[++i];
         } else if (!strcmp(argv[i], "--hookc") && i + 1 < argc) {
             snprintf(hookc_path, sizeof(hookc_path), "%s", argv[++i]);
@@ -375,9 +447,9 @@ int main(int argc, char **argv) {
         fputs("hook-bench: --wrap needs hookc next to hook-bench or on PATH (or --hookc PATH)\n", stderr);
         return 2;
     }
-    hook *hooks = settings_collect();
+    hook *hooks = settings_collect(NULL);
     if (!hooks) {
-        printf("hook-bench: no command hooks in settings.json\n");
+        printf("hook-bench: no command hooks in any runtime's hook config\n");
         return 0;
     }
     const char *t = getenv("TMPDIR");
@@ -387,7 +459,7 @@ int main(int argc, char **argv) {
     snprintf(transcript, sizeof(transcript), "%s/transcript.jsonl", tmpdir);
     FILE *tf = fopen(transcript, "w");
     if (!tf || fclose(tf) != 0) die(transcript);
-    if (getcwd(cwd, sizeof(cwd))) setenv("CLAUDE_PROJECT_DIR", cwd, 0);
+    if (getcwd(cwd, sizeof(cwd))) setenv("CLAUDE_PROJECT_DIR", cwd, 0); /* Claude Code, Gemini CLI and Cursor set it */
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_alarm; /* no SA_RESTART: the alarm interrupts waitpid */

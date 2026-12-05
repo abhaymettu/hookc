@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """make bench: Tables 1 to 3 (DESIGN.md, Benchmarks) into benchmarks/results-<os>.json and .md.
 
-  python3 benchmarks/run.py [--bin DIR] [-n RUNS]
+  python3 benchmarks/run.py [--bin DIR] [-n RUNS] [--out DIR]
 """
 import argparse
 import json
@@ -15,6 +15,14 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gen  # noqa: E402
+
+RUNS = 200  # per row; make test runs this file at -n 3 into a temp dir
+
+
+def per_log(n):
+    """Timed runs per log in the 12-log suite: 40 at the default."""
+    return max(10, n // 5)
+
 
 OS = "macos" if sys.platform == "darwin" else "linux"
 PAYLOAD = json.dumps({"session_id": "bench", "hook_event_name": "PreToolUse", "tool_name": "Bash",
@@ -117,7 +125,7 @@ def compactor(hookc, n):
         out = run_out([hookc, "compact"], data)
         found += all(p in set(out.split(b"\n")) for p in planted)
         bytes_in, bytes_out = bytes_in + len(data), bytes_out + len(out)
-        measure([hookc, "compact"], data, max(10, n // 5), pool=times)  # percentiles over every run, all logs
+        measure([hookc, "compact"], data, per_log(n), pool=times)  # percentiles over every run, all logs
     rows["buried-suite"] = {"mode": "auto", "logs": len(buried), "bytes_in": bytes_in, "bytes_out": bytes_out,
                             "reduction_pct": round(100 * (1 - bytes_out / bytes_in), 2),
                             "recall": f"{found}/{len(buried)}", "p50_ms": round(rank(times, 50), 3),
@@ -166,7 +174,7 @@ def markdown(res):
           f"{res['runs']} runs per arm. Inputs: `benchmarks/gen.py` (fixed seed). Latency includes process spawn. "
           + ("Peak RSS: ru_maxrss from wait4." if m["os"] == "macos" else
              "Peak RSS: GNU time over 20 runs (floor about 1.1 MiB, its own size)."), "",
-          "## Table 1: dispatch, no-match PreToolUse(Bash) guard", "",
+          "## Table 1: dispatch, no-match pre-tool shell guard (Claude Code payload)", "",
           table(["Hook", "p50 ms", "p95 ms", "p99 ms", "Peak RSS MiB", "p50 / hookc p50"],
                 [[k, v["p50_ms"], v["p95_ms"], v["p99_ms"], v["peak_rss_mib"], v.get("speedup_vs_hookc", "1")]
                  for k, v in d.items() if v]), "",
@@ -188,12 +196,13 @@ def markdown(res):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=os.path.dirname(HERE))
-    ap.add_argument("-n", type=int, default=200)
+    ap.add_argument("-n", type=int, default=RUNS)
+    ap.add_argument("--out", default=HERE, help="directory for results-<os>.json and .md")
     a = ap.parse_args()
     hookc = os.path.abspath(os.path.join(a.bin, "hookc"))
     res = {"machine": machine(hookc), "runs": a.n, "dispatch": dispatch(hookc, a.n),
            "compactor": compactor(hookc, a.n), "prefix_audit": prefix(hookc, a.n)}
-    base = os.path.join(HERE, f"results-{OS}")
+    base = os.path.join(a.out, f"results-{OS}")
     with open(base + ".json", "w") as f:
         json.dump(res, f, indent=2)
         f.write("\n")

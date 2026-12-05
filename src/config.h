@@ -11,8 +11,10 @@ typedef struct {
 
 typedef struct entry {
     char *name;
-    char *event;       /* NULL when unset */
+    char *runtime;     /* NULL when unset: detected from the payload */
+    char *event;       /* NULL when unset: a kind or a native event name */
     char *field;       /* command | file_path | prompt */
+    char *skip_stdout; /* NULL when unset: a skip writes nothing */
     strlist tools;     /* has_tools == 0 when unset */
     strlist contains;
     strlist regex;
@@ -26,7 +28,8 @@ int config_load(const char *path, entry **out, char *err, size_t errcap);
 void config_free(entry *e);
 const entry *config_find(const entry *list, const char *name);
 
-/* The default path: $HOOKC_CONFIG, else $HOME/.claude/hookc.toml. 0 when neither is set. */
+/* The default path: $HOOKC_CONFIG, else the first existing of $XDG_CONFIG_HOME/hookc/hookc.toml (or
+ * $HOME/.config/hookc/hookc.toml) and $HOME/.claude/hookc.toml, else the first. 0 when no path can be formed. */
 int config_default_path(char *out, size_t cap);
 
 #endif

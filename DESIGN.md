@@ -2,72 +2,126 @@
 
 hookc is one C99 binary (libc only) with three jobs on the path between a coding agent and its model:
 
-- the gate (run mode, below): a native gate in front of an existing Claude Code hook. It reads the hook event JSON on
-  stdin, decides in about a millisecond whether the hook could act on it, and either exits 0 (no trigger matched) or
-  `exec`s the real hook with the exact stdin bytes. The real hook stays unchanged.
+- the gate (run mode, below): a native gate in front of an existing tool-call hook, for any agent runtime that runs
+  hooks as processes. It reads the hook event JSON on stdin, decides in under 2 ms whether the hook could
+  act on it, and either skips (exit 0 with the reply the hook gives calls it ignores) or `exec`s the real hook with
+  the exact stdin bytes. The real hook stays unchanged.
 - `hookc compact`: shortens build, test and diff output before it enters the model's context, and never removes a
   line that could carry a failure (Compactor, below).
 - `hookc prefix-audit`: finds what breaks prompt-cache prefix reuse in instruction files and in logged API request
   sequences, and prices the loss (Prefix audit, below).
 
-Subcommand dispatch keeps every v0.1 settings line working: `init`, `check`, `compact` and `prefix-audit` are
+Subcommand dispatch keeps every v0.1 hook line working: `init`, `check`, `compact` and `prefix-audit` are
 subcommands only when no argument is exactly `--`. A run-mode line always holds `--`, so an entry named `compact` or
 `prefix-audit` still gates its hook.
 
+## Events and runtimes
+
+Every feature reads one neutral event. A runtime is an adapter onto it, written as data: a table in `src/runtime.c`
+with one row per (runtime, native event). `docs/RUNTIMES.md` records the contract each row was read from.
+
+- Kind: `pre-tool` (before a tool runs), `post-tool` (after it ran) or `prompt` (carries the user's prompt).
+- Tool: the tool's name, when the event names one.
+- Fields: `command` (the command string of a shell or patch tool), `file_path` (the path a file tool acts on),
+  `prompt` (the prompt text).
+
+A row holds the runtime, the member naming the event, the native event name, the kind, the path of the tool name
+(none when the event names no tool), and for each field the paths that may hold it (none, one or two). A path is a
+dotted list of member names from the top-level object.
+
+| Runtime | Event member | Native event: kind | Tool | `command` | `file_path` | `prompt` |
+| --- | --- | --- | --- | --- | --- | --- |
+| `claude-code`, `codex` | `hook_event_name` | `PreToolUse`: pre-tool, `PostToolUse`: post-tool | `tool_name` | `tool_input.command` | `tool_input.file_path` | |
+| `claude-code`, `codex` | `hook_event_name` | `UserPromptSubmit`: prompt | | | | `prompt` |
+| `gemini-cli` | `hook_event_name` | `BeforeTool`: pre-tool, `AfterTool`: post-tool | `tool_name` | `tool_input.command` | `tool_input.file_path` | |
+| `gemini-cli` | `hook_event_name` | `BeforeAgent`: prompt | | | | `prompt` |
+| `cursor` | `hook_event_name` | `preToolUse`: pre-tool, `postToolUse`: post-tool | `tool_name` | `tool_input.command` | | |
+| `cursor` | `hook_event_name` | `beforeShellExecution`: pre-tool | | `command` | | |
+| `cursor` | `hook_event_name` | `beforeReadFile`: pre-tool, `afterFileEdit`: post-tool | | | `file_path` | |
+| `cursor` | `hook_event_name` | `beforeSubmitPrompt`: prompt | | | | `prompt` |
+| `antigravity` | `hookEventName` | `PreToolUse`: pre-tool, `PostToolUse`: post-tool | `toolCall.name` | `toolCall.args.CommandLine` | `toolCall.args.TargetFile`, `toolCall.args.AbsolutePath` | |
+| `antigravity` | `hookEventName` | `PreInvocation`: prompt | | | | `lastUserInput` |
+
+Codex never sends `tool_input.file_path` (its file edits are `apply_patch`, with the patch in `tool_input.command`);
+the path is listed because its payloads share Claude Code's shape, so their rows agree. OpenCode and Pi have no
+rows: their hooks are in-process plugins, so no process is spawned per call and there is no startup cost to remove.
+
+The event of a payload (its top-level object, already checked by step 2 below):
+
+- A row matches when the payload's member named by the row's event member is a string equal to the row's native
+  event. An entry with `runtime` set considers only that runtime's rows; otherwise every row.
+- No row matches: unknown. More than one: they must agree on the kind, the tool path and the paths of the entry's
+  field; otherwise unknown. (`claude-code` and `codex` rows agree on every path.)
+
+A path resolves member by member from the top-level object. It is absent when a member is missing. It is in doubt
+when a value on the way is not an object, an object on the way repeats a key, or the value is not a string or holds a
+NUL after decoding. Otherwise it is the decoded string.
+
 ## Contract
 
-hookc is correct for a hook exactly when that hook does nothing (exit 0, empty stdout, empty stderr) on every payload
-that matches none of its configured triggers. Under that contract, running a payload through hookc gives the same exit
-code, stdout and stderr as running it through the real hook directly.
+hookc is correct for a hook exactly when that hook gives one fixed reply (exit 0, stdout equal to the entry's
+`skip_stdout`, empty by default, and empty stderr) on every payload that matches none of its configured triggers.
+Under that contract, running a payload through hookc gives the same exit code, stdout and stderr as running it
+through the real hook directly. What the runtime does with that reply does not enter: hookc reproduces the hook's
+bytes, so a hook that answers `{"decision":"allow"}` to calls it ignores keeps doing so.
 
-## Settings line
+## Hook line
 
 ```
-"command": "hookc <name> -- <real hook command words...>"
+hookc <name> -- <real hook command words...>
 ```
 
-The real command lives on the command line, not in the config, so hookc can always reach it: a missing or broken
-`hookc.toml` still runs the real hook. Claude Code passes the command string to `sh -c`; the shell expands the real
-command's words before hookc sees them, so a simple command keeps its meaning. A command with shell control operators
-(`| & ; < > ( )`, backticks, `$(`, newlines, a leading `VAR=value` assignment or a leading shell keyword) is wrapped as
+This is the command string in the runtime's hook config. The real command lives on the command line, not in the
+config, so hookc can always reach it: a missing or broken `hookc.toml` still runs the real hook. The runtimes with
+rows run the command string through a shell (`sh -c` or `bash -c`); the shell expands the real command's words before
+hookc sees them, so a simple command keeps its meaning. A command with shell control operators (`| & ; < > ( )`,
+backticks, `$(`, newlines, a leading `VAR=value` assignment, or a leading shell keyword or builtin such as `cd`) is wrapped as
 `sh -c '<command>'` by `hookc init`.
 
 ## Config: hookc.toml
 
-Path: `-c <path>` before the name, else `$HOOKC_CONFIG`, else `$HOME/.claude/hookc.toml`.
+Path: `-c <path>` before the name, else `$HOOKC_CONFIG`, else the first of these that exists:
+`$XDG_CONFIG_HOME/hookc/hookc.toml` (`$HOME/.config/hookc/hookc.toml` when `XDG_CONFIG_HOME` is unset or not
+absolute) and `$HOME/.claude/hookc.toml` (the v0.2 location). When neither exists, the first: missing, so step 3
+runs the hook.
 
 ```toml
 [guard]                     # entry name, matched against <name>
-event = "PreToolUse"        # optional: PreToolUse, PostToolUse or UserPromptSubmit
-tools = ["Bash"]            # optional: tool names; a tool event for another tool is skipped
+runtime = "claude-code"     # optional: claude-code, codex, gemini-cli, cursor, antigravity; else detected
+event = "pre-tool"          # optional: a kind (pre-tool, post-tool, prompt) or a native event name
+tools = ["Bash"]            # optional: tool names; an event naming another tool is skipped
 field = "command"           # command | file_path | prompt
 contains = ["rm ", "git push"]   # substring triggers
 regex = ["^sudo[[:space:]]"]     # POSIX extended regex triggers
+skip_stdout = ""            # optional: the stdout of a skip, the hook's reply to calls it ignores
 ```
 
-- `command` is `tool_input.command`, `file_path` is `tool_input.file_path`, `prompt` is the top-level `prompt`.
+- `event` set to a kind requires the event's kind; set to a native event name (of any runtime, or of `runtime` when
+  set) it requires that exact name. A v0.2 entry (`event = "PreToolUse"`, no `runtime`) keeps its meaning.
 - An entry needs `field` and at least one non-empty string in `contains` or `regex`. An entry whose trigger lists
   are both empty or absent is invalid, so (by step 3) its hook always runs until triggers are added; `hookc check`
   reports it.
 - TOML subset: `[name]` tables (bare or quoted names), `key = "basic"` or `'literal'` strings, arrays of strings
-  (multi-line, trailing comma), `#` comments. Anything else, an unknown key, a duplicate key or table, or a regex that
-  does not compile makes the whole config invalid.
+  (multi-line, trailing comma), `#` comments. Anything else, an unknown key or runtime, a duplicate key or table,
+  or a regex that does not compile makes the whole config invalid, as does a file over 1 MiB.
 
 ## Decision order (run mode)
 
-Each step either decides or passes to the next. "Run" means exec the real hook; "skip" means exit 0 with no output.
+Each step either decides or passes to the next. "Run" means exec the real hook; "skip" means write the entry's
+`skip_stdout` to stdout and exit 0.
 
 1. stdin larger than 4 MiB: run.
-2. stdin is not valid UTF-8, not strict RFC 8259 JSON, its top level is not an object, it nests deeper than 64, a
-   string holds a lone UTF-16 surrogate, or an object on the read path repeats a key: run.
+2. stdin is not valid UTF-8, not strict RFC 8259 JSON, its top level is not an object or repeats a key, it nests
+   deeper than 64, or a string holds a lone UTF-16 surrogate: run.
 3. config missing, unreadable or invalid, or no entry for `<name>`: run.
-4. `hook_event_name` missing, not a string, not one of PreToolUse, PostToolUse, UserPromptSubmit, or not equal to the
-   entry's `event` when set: run.
-5. Tool event with `tools` set: `tool_name` missing or not a string: run; not in `tools`: skip.
-6. The field is missing, not a string, or holds a NUL after decoding: run.
-7. Any `contains` substring occurs in the decoded field, or any `regex` matches it: run. Otherwise skip.
+4. The event is unknown (Events and runtimes), or the entry's `event` is set and does not hold for it: run.
+5. The row names a tool and the entry sets `tools`: the tool path absent or in doubt: run; the tool not in
+   `tools`: skip. A row that names no tool (a prompt event, Cursor's `beforeShellExecution`) skips this step.
+6. The row has no path for the entry's field, any of its paths is in doubt, or none is present: run.
+7. Any `contains` substring occurs in a present field value, or any `regex` matches one: run. Otherwise skip.
 
-hookc never writes to stdout or stderr in run mode, so its own output can never differ from the real hook's.
+Apart from a skip's `skip_stdout`, hookc never writes to stdout or stderr in run mode, so its own output can never
+differ from the real hook's.
 
 ## Exec and stdin passthrough
 
@@ -75,43 +129,61 @@ hookc never writes to stdout or stderr in run mode, so its own output can never 
 - stdin bytes are handed over through a pipe. The parent writes what fits without blocking (O_NONBLOCK); a forked
   writer child writes the rest, then copies any stdin hookc did not read (the tail of an oversized payload), so the
   real hook reads byte-identical input in every case.
-- `execvp` failure: message on stderr, exit 127, as a shell would.
+- `execvp` failure: message on stderr, exit 127 when the command is not found and 126 otherwise, as a shell would.
 
 ## Other modes
 
-- `hookc init [-c path]`: reads `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`),
-  `.claude/settings.json` and `.claude/settings.local.json`, writes a starter `hookc.toml` (refuses to overwrite),
-  one entry per distinct (event, matcher, command) for PreToolUse, PostToolUse and UserPromptSubmit hooks not
-  already gated by hookc, with empty triggers. It prints, per hook, the settings line to change by hand (`-` old,
-  `+` new). It never writes settings.json.
+- Hook configs: the files and layout each runtime reads its hooks from (`docs/RUNTIMES.md`), in this order:
+  `claude-code`: `$CLAUDE_CONFIG_DIR/settings.json` (else `~/.claude/settings.json`), `.claude/settings.json`,
+  `.claude/settings.local.json`; `codex`: `$CODEX_HOME/hooks.json` (else `~/.codex/hooks.json`),
+  `.codex/hooks.json`; `gemini-cli`: `~/.gemini/settings.json`, `.gemini/settings.json`; `cursor`:
+  `~/.cursor/hooks.json`, `.cursor/hooks.json`; `antigravity`: `~/.gemini/config/hooks.json`, `.agents/hooks.json`.
+  Layouts: grouped (`hooks.<event>[].{matcher, hooks[].{type, command, timeout}}`: claude-code, codex, gemini-cli;
+  a handler without `type` counts as a command), flat (`hooks.<event>[].{command, matcher, timeout}`: cursor) and
+  named (`<hook name>.<event>[]`, each element a grouped `{matcher, hooks[]}` or a flat handler: antigravity).
+  Only command handlers with a non-empty `command` string are read; a named antigravity hook with `"enabled": false`
+  is skipped, as Antigravity skips it. A file that is not JSON, or is over 4 MiB, is skipped with a note on stderr.
+- `hookc init [--runtime R] [-c path]`: reads every runtime's hook configs (or R's), writes a starter `hookc.toml`
+  (refuses to overwrite), one entry per distinct (runtime, event, matcher, command) for hooks on events that have a
+  row and are not already gated by hookc, with empty triggers. It prints, per hook, the command line to change by
+  hand (`-` old, `+` new). It never writes a runtime's config.
 - Entry names: the last word of the command holding a `/` or `.` (else the last word), its directory and extension
-  removed, reduced to `[A-Za-z0-9_-]` (`hook` if nothing is left); a name already taken by an earlier hook gets
-  `-2`, `-3`, ... in settings order. A command already of the form `hookc [-c path] <name> -- ...` keeps `<name>`.
-- Starter values: `event` from the settings event. `tools` lists the matcher's names when it is a plain list such as
-  `Bash` or `Write|Edit`; it is left out for an empty, `*` or regex matcher. `field` is `prompt` for
-  UserPromptSubmit, `file_path` when every listed tool is one of Edit, Write, MultiEdit, Read, NotebookEdit, and
-  `command` otherwise.
+  removed, each run of characters outside `[A-Za-z0-9_-]` turned into one `_` (none added at the start, trailing `_` dropped; `hook` if nothing is left); a name already taken by an earlier hook gets
+  `-2`, `-3`, ... in reading order. A command already of the form `hookc [-c path] <name> -- ...` keeps `<name>`.
+- Starter values: `runtime` and `event` from the hook config. `tools` lists the matcher's names when the row names a
+  tool and the matcher is a plain list such as `Bash` or `Write|Edit`; it is left out for an empty, `*` or regex
+  matcher. `field` is `prompt` for a prompt event; for a row without a tool, the one field it has a path for; else
+  `file_path` when every listed tool is one of the runtime's file tools (`claude-code`: Edit, Write, MultiEdit,
+  Read, NotebookEdit; `gemini-cli`: read_file, write_file, replace; `antigravity`: view_file), and `command`
+  otherwise.
 - `hookc check [-c path]`: validates the config; exit 1 with the first error, so a typo does not stay hidden behind
   fail-open slowness.
 
 ## hook-bench
 
-- Reads the same three settings files. For each hook command and each built-in sample payload its event and matcher
-  select, it spawns `/bin/sh -c <command>` N times (`-n`, default 20) with the payload on stdin and reports p50 and
-  p95 wall time (nearest rank).
+- Reads the same hook configs. Built-in samples, per runtime, are everyday calls a guard should let through, built
+  from its rows: a shell command (`ls -la`, `git status`), a file read and an edit where the runtime's file tools
+  are known, a shell command after it ran, and a prompt. A sample is selected by the hook's event, and by its matcher
+  where the runtime applies one: a tool sample's tool name must match the whole matcher (POSIX extended regex,
+  anchored), and a `beforeShellExecution` sample's command must contain a match. Prompt events and file events
+  without a tool ignore the matcher, as the runtimes do. An empty or `*` matcher selects all; a matcher that is not a
+  valid regex selects an equal tool name or a command containing it. For each hook and each sample of its runtime
+  it selects, hook-bench spawns `/bin/sh -c <command>` once untimed (the warm-up), then N times (`-n`, default 20)
+  with the payload on stdin. It prints one p50 and p95 per hook (nearest rank), over the timed runs of all the
+  samples it selected.
 - Vacuous-truth guard: a hook that exits non-zero, times out (settings `timeout`, default 10 s) or is killed on a
   sample is reported REFUSED with the reason, not timed, and hook-bench exits 1.
 - `--wrap`: also times the hook through hookc (`hookc <name> -- <command>`, the name derived as `hookc init` does;
   an already wrapped hook is compared against its inner command). Every wrapped run must give byte-identical stdout,
   stderr and exit code to the direct run on the same payload; any difference is reported MISMATCH and hook-bench
   exits 1.
-- `--payload FILE` adds a recorded payload of your own.
+- `--payload FILE` adds a recorded payload of your own, up to 128; a 129th is a usage error (exit 2).
 
 ## Compactor: hookc compact
 
 ```
 cmd 2>&1 | hookc compact [--mode auto|pytest|cargo|jest|make|diff]     # filter: stdin to stdout
-hookc compact --hook [--mode M]                                         # PostToolUse hook
+hookc compact --hook [--mode M]                                         # post-tool hook
 ```
 
 The compactor removes only two kinds of line: copies of an identical line, and pass-shaped lines of a known tool
@@ -123,14 +195,19 @@ model, no network and no config.
 
 - Filter: stdin over 4 MiB (4,194,304 bytes), not valid UTF-8 (the gate's UTF-8 rule, C16), or holding a NUL byte is
   copied to stdout byte for byte, the bytes past 4 MiB included. Exit 0; exit 1 only when stdout cannot be written.
-- Hook: anything other than a strict-JSON PostToolUse event (the gate's step 2 rules) for tool `Bash`, whose
-  `tool_response` is an object with no repeated key holding a `stdout` or `stderr` string, prints nothing and exits 0,
-  so the model sees the original output. A string holding a NUL is left as it is. When compaction changes neither
-  string, nothing is printed. Otherwise hookc prints
-  `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":R}}` and a newline, where R is `tool_response`
-  re-emitted with every member in its original order and only `stdout` and `stderr` replaced by their compacted
-  text. Keeping R's shape matters: Claude Code ignores an `updatedToolOutput` that does not match the tool's output
-  shape. The hook always exits 0, so it can never block.
+- Hook: only a runtime whose post-tool hook can replace the output the model sees has a reply form; of the runtimes
+  with rows, that is `claude-code` alone (`docs/RUNTIMES.md`: Codex rejects replacement and sends the output as a
+  string, Gemini CLI can only swap in a deny reason, Cursor replaces MCP output only, Antigravity never shows the
+  hook the output). The form: event member `hook_event_name` equal to `PostToolUse`, `tool_name` equal to `Bash`,
+  output at `tool_response`. Anything else, including a payload that is not strict JSON (the gate's step 2 rules)
+  or whose `tool_response` is not an object with no repeated key holding a `stdout` or `stderr` string, prints
+  nothing and exits 0, so the model sees the original output. A string holding a NUL is left as it is. When
+  compaction changes neither string, nothing is printed. Otherwise hookc prints
+  `{"hookSpecificOutput":{"hookEventName":"PostToolUse","updatedToolOutput":R}}` and a newline, where R is
+  `tool_response` re-emitted with every member in its original order and only `stdout` and `stderr` replaced by
+  their compacted text. Keeping R's shape matters: a replacement that does not match the tool's output shape is
+  ignored. The hook always exits 0, so it can never block. The filter form serves every runtime: a hook or wrapper
+  script can pipe a command's output through it.
 - Arguments: an unknown argument or mode prints usage on stderr; the filter then copies stdin to stdout unchanged and
   exits 2, so a typo never swallows output; with `--hook` it prints nothing and exits 0.
 
@@ -234,7 +311,7 @@ and stable. `stable_prefix_bytes` is the offset of the first span, or the file s
 
 One API request body per line (JSONL), as an API proxy logs it: Anthropic Messages (`tools`, `system`,
 `messages`), OpenAI Chat (`tools`, `messages`) or Gemini (`tools`, `systemInstruction`, `contents`), each with an
-optional `model`. A Claude Code session transcript does not hold the system prompt or tools, so it is not a trace.
+optional `model` (a string, compared byte for byte, a NUL included; any other value counts as absent). An agent's session transcript does not hold the system prompt or tools, so it is not a trace.
 Every non-empty line (empty: no bytes) must be a strict-JSON object with no repeated top-level key whose messages
 value is an array (tools an array and the system value a string, array or object, when present), at most 64 MiB,
 else the audit refuses (exit 2) naming the line: no numbers from part of a file.
@@ -284,9 +361,9 @@ minimum length (about 1,024 tokens) and reuse in blocks.
   not given comes from `anthropic`; they cannot be combined with `--pricing`.
 - Exit 0 clean, 1 findings or invalidations, 2 could not audit (unreadable, refused input, bad arguments): a refusal is
   never a clean report.
-- `--check FILE`: for a SessionStart or PreToolUse hook. Findings: the summary line on stderr, exit 1 (Claude Code
-  shows it and continues). Clean, unreadable or refused: exit 0 with nothing on stdout. Never exit 2, which a
-  PreToolUse hook reads as a block.
+- `--check FILE`: for a session-start or pre-tool hook. Findings: the summary line on stderr, exit 1 (a
+  non-blocking error in the runtimes with rows, shown and continued past). Clean, unreadable or refused: exit 0
+  with nothing on stdout. Never exit 2, which these runtimes read as a block.
 
 ## Benchmarks (`make bench`)
 
@@ -294,8 +371,9 @@ minimum length (about 1,024 tokens) and reuse in blocks.
 generated by `benchmarks/gen.py` from a fixed seed with its own PRNG, so every byte count, reduction and recall figure
 is identical on every machine; latencies are measured.
 
-- Table 1, dispatch: the same no-match `PreToolUse(Bash)` guard as a Python, Node and Bash hook, and hookc in front
-  of the Python one: p50, p95, p99 wall time and peak RSS over N runs, speedup = interpreter p50 / hookc p50.
+- Table 1, dispatch: the same no-match pre-tool shell-command guard as a Python, Node and Bash hook, and hookc in
+  front of the Python one, on a Claude Code payload (the suite holds the T5 bound on every runtime's no-match shell
+  payload; no per-runtime figures are reported): p50, p95, p99 wall time and peak RSS over N runs, speedup = interpreter p50 / hookc p50.
 - Table 2, compactor: per log family (pytest, cargo, jest, make, git diff) bytes in and out, reduction, p50 and p95
   latency, and diagnostic recall: the share of the generator's planted failure lines found verbatim in the output.
   Plus a 1 MiB log, and an adversarial suite of 5,000-line logs each burying one failure line among noise lines at
@@ -315,7 +393,8 @@ is identical on every machine; latencies are measured.
   payload-hook pairs must be "run".
 - T4 mutation: >= 10 mutants over trigger matching, fail-open, stdin passthrough and hook-bench rejection; each must
   make `make test` fail.
-- T5 latency: hook-bench p50 through hookc for a no-match Bash call < 10 ms.
+- T5 latency: hook-bench p50 through hookc for a no-match Bash call < 10 ms, and hookc p50 < 10 ms on each runtime's
+  no-match shell payload.
 - T6 build: `-Wall -Wextra -Werror` clean; the full suite passes under ASan + UBSan.
 - T7 compactor differential: `test/compact_oracle.py`, an independent Python model of the compactor steps, gives
   byte-identical output to `hookc compact` on every generated log and every adversarial case, in every mode.
@@ -323,7 +402,7 @@ is identical on every machine; latencies are measured.
   output verbatim, and the run removes at least one line (a vacuous-truth guard: recall on an untouched log proves
   nothing).
 - T9 compactor fail-open: over 4 MiB, invalid UTF-8 and NUL input come out byte-identical; malformed, oversized,
-  non-PostToolUse, non-Bash, duplicate-key and NUL-string hook payloads print nothing and exit 0; a compacted hook
+  non-PostToolUse, non-Bash, other-runtime, duplicate-key and NUL-string hook payloads print nothing and exit 0; a compacted hook
   reply keeps every member of `tool_response` in order.
 - T10 prefix-audit differential: `test/audit_oracle.py`, an independent Python model, gives the same findings and
   the same trace numbers (exact integers, ratios to 1e-9) as `hookc prefix-audit --json` on every fixture.
@@ -335,10 +414,20 @@ is identical on every machine; latencies are measured.
 - T14 latency: `hookc compact` p50 < 5 ms on each generated family and < 15 ms on the 1 MiB log; `prefix-audit --check`
   p50 < 5 ms on each instruction file (the hook path); trace audit p50 < 25 ms per MiB of trace (its cost grows with
   the trace).
+- T15 runtime differential: a golden fixture per runtime with rows (payloads in that runtime's documented shape, and
+  reference hooks reading that shape, one with a non-empty `skip_stdout`): every payload x hook, direct vs through
+  hookc with `runtime` set and with it detected, gives identical exit code, stdout and stderr, and the sentinel
+  agrees with the oracle, which reads the same row table restated in Python.
+- T16 detection: a payload no row matches, rows that disagree, a `runtime` that does not match the payload, a
+  payload holding both event members, an absent or in-doubt path among two, and a kind or native `event` that does
+  not hold all run the hook.
+- T17 mutation: mutants over row matching, the agreement check, multi-path resolution, the tool step for rows
+  without a tool, `skip_stdout` and the config path fallback; every mutant must fail the suite.
 
 ## Cuts
 
-No rule language beyond substring and POSIX ERE, no Windows, no automatic settings.json edits, no events beyond the
-three above (others always run the real hook). The compactor has no config, no model and no summarizing: it removes copies and pass-shaped
+No rule language beyond substring and POSIX ERE, no Windows, no automatic edits of a runtime's hook config, no
+events beyond the rows above (others always run the real hook), no in-process plugin ports for OpenCode or Pi (no
+spawn cost to remove), and no per-runtime allow reply: a skip writes the hook's own `skip_stdout`. The compactor has no config, no model and no summarizing: it removes copies and pass-shaped
 lines and nothing else. The prefix audit reads request logs; it does not capture them, count real tokens or call a
 provider.

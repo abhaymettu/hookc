@@ -2,7 +2,7 @@
 
 Linux-6.8.0-151-generic-x86_64-with-glibc2.39; 8 CPUs; Python 3.12.3; Node v26.13.1; cc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0; hookc 0.2.1; 200 runs per arm. Inputs: `benchmarks/gen.py` (fixed seed). Latency includes process spawn. Peak RSS: GNU time over 20 runs (floor about 1.1 MiB, its own size).
 
-## Table 1: dispatch, no-match PreToolUse(Bash) guard
+## Table 1: dispatch, no-match pre-tool shell guard (Claude Code payload)
 
 | Hook | p50 ms | p95 ms | p99 ms | Peak RSS MiB | p50 / hookc p50 |
 | --- | --- | --- | --- | --- | --- |

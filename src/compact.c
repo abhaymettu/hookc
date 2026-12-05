@@ -463,7 +463,8 @@ static int jstr_eq(const jnode *n, const char *s) {
 
 static int key_is(const jnode *m, const char *k) { return m->keylen == strlen(k) && memcmp(m->key, k, m->keylen) == 0; }
 
-/* PostToolUse(Bash): reply with tool_response, stdout and stderr compacted; print nothing on any doubt. */
+/* Claude Code PostToolUse(Bash), the one runtime whose post-tool hook can replace the output (docs/RUNTIMES.md):
+   reply with tool_response, stdout and stderr compacted; print nothing on any doubt or any other payload. */
 static int hook(int mode) {
     size_t len = 0;
     int more = 0;
