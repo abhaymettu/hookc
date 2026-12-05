@@ -166,7 +166,7 @@ def markdown(res):
           f"{res['runs']} runs per arm. Inputs: `benchmarks/gen.py` (fixed seed). Latency includes process spawn. "
           + ("Peak RSS: ru_maxrss from wait4." if m["os"] == "macos" else
              "Peak RSS: GNU time over 20 runs (floor about 1.1 MiB, its own size)."), "",
-          "## Table 1: dispatch, no-match PreToolUse(Bash) guard", "",
+          "## Table 1: dispatch, no-match pre-tool shell guard (Claude Code payload)", "",
           table(["Hook", "p50 ms", "p95 ms", "p99 ms", "Peak RSS MiB", "p50 / hookc p50"],
                 [[k, v["p50_ms"], v["p95_ms"], v["p99_ms"], v["peak_rss_mib"], v.get("speedup_vs_hookc", "1")]
                  for k, v in d.items() if v]), "",

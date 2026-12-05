@@ -2,7 +2,7 @@
 
 macOS-26.5.2-arm64-arm-64bit-Mach-O; 12 CPUs; Python 3.15.2; Node v26.13.0; Apple clang version 21.0.0 (clang-2100.1.1.101); hookc 0.2.1; 200 runs per arm. Inputs: `benchmarks/gen.py` (fixed seed). Latency includes process spawn. Peak RSS: ru_maxrss from wait4.
 
-## Table 1: dispatch, no-match PreToolUse(Bash) guard
+## Table 1: dispatch, no-match pre-tool shell guard (Claude Code payload)
 
 | Hook | p50 ms | p95 ms | p99 ms | Peak RSS MiB | p50 / hookc p50 |
 | --- | --- | --- | --- | --- | --- |
