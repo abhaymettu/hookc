@@ -42,6 +42,8 @@ class Suite:
         os.makedirs(self.env["HOME"])
 
     def check(self, ok, label, detail=""):
+        if not re.match(r"C\d+\b", label):  # C169: every check names a claim in docs/CLAIMS.md
+            ok, detail = False, f"label names no claim; {detail}"
         if ok:
             self.passed += 1
             return True
@@ -556,7 +558,7 @@ def bench(s, latency):
     s.check(code == 0 and "guard_rm" in text and "hookc" in text and "REFUSED" not in text and "MISMATCH" not in text,
             "C43 C53 C54 C55/C57 bench --wrap times direct and through hookc", text + err.decode())
     m = re.search(r"guard_rm  claude-code PreToolUse Bash\n  direct +([\d.]+) ms +([\d.]+) ms\n  hookc +([\d.]+) ms +([\d.]+) ms", text)
-    s.check(m is not None, "bench prints p50 and p95 rows", text)
+    s.check(m is not None, "C55 bench prints p50 and p95 rows", text)
     if m and latency:
         p50 = float(m.group(3))
         s.check(p50 < 10.0, "C133 hookc p50 for a no-match Bash call < 10 ms", f"p50 {p50} ms")

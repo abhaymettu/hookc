@@ -169,7 +169,8 @@ differ from the real hook's.
   without a tool ignore the matcher, as the runtimes do. An empty or `*` matcher selects all; a matcher that is not a
   valid regex selects an equal tool name or a command containing it. For each hook and each sample of its runtime
   it selects, hook-bench spawns `/bin/sh -c <command>` once untimed (the warm-up), then N times (`-n`, default 20)
-  with the payload on stdin, and reports p50 and p95 wall time of the N (nearest rank).
+  with the payload on stdin. It prints one p50 and p95 per hook (nearest rank), over the timed runs of all the
+  samples it selected.
 - Vacuous-truth guard: a hook that exits non-zero, times out (settings `timeout`, default 10 s) or is killed on a
   sample is reported REFUSED with the reason, not timed, and hook-bench exits 1.
 - `--wrap`: also times the hook through hookc (`hookc <name> -- <command>`, the name derived as `hookc init` does;
