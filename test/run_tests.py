@@ -522,7 +522,7 @@ def init_runtimes(s):
             "agy_guard": ("antigravity", "PreToolUse", "command", ["run_command"]),
             "agy_prompt": ("antigravity", "PreInvocation", "prompt", None),
             "cdx_guard": ("codex", "PreToolUse", "command", ["Bash"])}
-    s.check(got == want, "C43 C45 C46 C121 init reads grouped, flat and named layouts; events without a row, "
+    s.check(got == want, "C43 C45 C46 C121 C190 init reads grouped, flat and named layouts; events without a row, "
             "disabled named hooks and a shell-command matcher add nothing", f"{got!r} {err.decode()}")
     s.check(b".agents/hooks.json is not valid JSON, skipped" in err,
             "C44 a hook config that is not JSON is skipped with a note; non-command and empty handlers add nothing",
@@ -538,7 +538,7 @@ def init_runtimes(s):
     code, out, err = s.run([s.bench, "-n", "2"], env=env, cwd=proj)
     sections = {blk.split()[0]: blk for blk in out.decode().split("\n\n") if blk.strip()}
     s.check("skipped" in sections.get("cur_shell", "") and "p50" in sections.get("cur_git", ""),
-            "C121 hook-bench selects beforeShellExecution samples by searching the command", out.decode()[-1500:])
+            "C121 C186 hook-bench selects beforeShellExecution samples by searching the command", out.decode()[-1500:])
     code, _, err = s.run([s.hookc, "init", "--runtime", "vim", "-c", os.path.join(s.tmp, "initrt", "x.toml")], env=env)
     s.check(code == 1 and b"unknown runtime" in err, "C45 init rejects an unknown runtime", f"exit {code} {err!r}")
 
@@ -681,7 +681,7 @@ def readme_measured(s, committed):
     t1 = {"Python": "python", "Node": "node", "Bash, with jq": "bash", "hookc in front of the Python hook": "hookc+python"}
     for label, arm in t1.items():
         want = [ms(L["dispatch"][arm]["p50_ms"]), ms(M["dispatch"][arm]["p50_ms"])]
-        s.check(rows.get(label) == want, f"C150 C151 README gate row {label} copies Table 1", f"{rows.get(label)} vs {want}")
+        s.check(rows.get(label) == want, f"C148 C149 C150 C151 README gate row {label} copies Table 1", f"{rows.get(label)} vs {want}")
     t2 = {"pytest": "pytest", "cargo test": "cargo", "jest": "jest", "make": "make",
           "git diff with a lockfile": "git-diff", "1 MiB mixed": "1mib-mixed",
           "12 logs, one failure at line 3,000 of 5,000": "buried-suite"}
@@ -718,34 +718,41 @@ def stated_limits(s):
     code, out, err = s.run([s.bench, "-n", "2"], env=env, cwd=proj, timeout=120)
     text = out.decode()
     s.check(code == 0 and "skipped" not in text and text.count("\n  p50/p95") == 2,
-            "C55 prompt and no-tool file hooks are timed despite a matcher that names no tool", f"exit {code}\n" + text + err.decode())
-    # C55 an invalid-regex matcher falls back to an exact tool name (substring of a command): a recorded payload whose
+            "C55 C187 prompt and no-tool file hooks are timed despite a matcher that names no tool", f"exit {code}\n" + text + err.decode())
+    # C188 an invalid-regex matcher falls back to an exact tool name (substring of a command): a recorded payload whose
     # tool is literally "Bash[" is timed by a hook whose matcher is "Bash[".
     env2, proj2 = settings_home(s, "lim-regex", {"PreToolUse": [group("Bash[", "true")]})
     pay = write(os.path.join(s.tmp, "lim-regex", "p.json"), json.dumps(
         {"hook_event_name": "PreToolUse", "tool_name": "Bash[", "tool_input": {"command": "ls"}}))
     code, out, _ = s.run([s.bench, "-n", "2", "--payload", pay], env=env2, cwd=proj2, timeout=60)
-    s.check(code == 0 and "p50" in out.decode(), "C55 an invalid-regex matcher selects by exact tool name", out.decode())
+    s.check(code == 0 and "p50" in out.decode(), "C188 an invalid-regex matcher selects by exact tool name", out.decode())
+    # C186 a tool matcher must match the whole tool name: "Bas" selects no sample, "Bash|Read" selects Bash and Read.
+    env5, proj5 = settings_home(s, "lim-anchor", {"PreToolUse": [group("Bas", "true"), group("Bash|Read", "true")]})
+    code, out, _ = s.run([s.bench, "-n", "1"], env=env5, cwd=proj5, timeout=60)
+    blocks = {b.split("\n", 1)[0].split("  ", 1)[0]: b for b in out.decode().split("\n\n")}
+    s.check(code == 0 and "skipped" in blocks.get("true", "") and "p50" in blocks.get("true-2", ""),
+            "C186 a tool matcher is anchored: Bas selects nothing, Bash|Read is timed", out.decode())
+    s.check("skipped" not in blocks.get("true-2", ""), "C186 an alternation matcher selects its tools")
     # A hook config file over 4 MiB is skipped with a note, not silently.
     env3, proj3 = settings_home(s, "lim-big", {})
     write(os.path.join(env3["HOME"], ".claude", "settings.json"),
           json.dumps({"hooks": {"PreToolUse": [group("Bash", "true")]}}) + " " * (4 * 1024 * 1024))
     code, out, err = s.run([s.hookc, "init", "-c", os.path.join(s.tmp, "lim-big", "x.toml")], env=env3, cwd=proj3)
-    s.check(b"over 4 MiB, skipped" in err, "a hook config file over 4 MiB is skipped with a note", err.decode()[-300:])
+    s.check(b"over 4 MiB, skipped" in err, "C191 a hook config file over 4 MiB is skipped with a note", err.decode()[-300:])
     # A hookc.toml over 1 MiB is invalid: the hook runs.
     big = write(os.path.join(s.tmp, "lim-big", "big.toml"),
                 '[g]\nfield = "command"\ncontains = ["zzz"]\n' + "#" * (1024 * 1024) + "\n")
     payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}})
     code, out, _ = s.run([s.hookc, "-c", big, "g", "--", "sh", "-c", "echo ran"], stdin=payload.encode())
-    s.check(code == 0 and out == b"ran\n", "a hookc.toml over 1 MiB is invalid, so the hook runs", f"{code} {out!r}")
+    s.check(code == 0 and out == b"ran\n", "C189 a hookc.toml over 1 MiB is invalid, so the hook runs", f"{code} {out!r}")
     # hook-bench takes 128 --payload files beside every runtime's built-in samples, and refuses a 129th with a reason.
     args = []
     for _ in range(128):
         args += ["--payload", pay]
     code, out, err = s.run([s.bench, "-n", "1"] + args, env=env2, cwd=proj2, timeout=120)
-    s.check(code == 0 and b"too many" not in err, "hook-bench takes 128 --payload files", err.decode()[-200:])
+    s.check(code == 0 and b"too many" not in err, "C59 hook-bench takes 128 --payload files", err.decode()[-200:])
     code, _, err = s.run([s.bench, "--payload", pay] + args, env=env2, cwd=proj2)
-    s.check(code == 2 and b"at most 128 --payload" in err, "hook-bench refuses a 129th --payload with a reason",
+    s.check(code == 2 and b"at most 128 --payload" in err, "C59 hook-bench refuses a 129th --payload with a reason",
             err.decode()[-200:])
 
 

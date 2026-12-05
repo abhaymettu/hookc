@@ -4,7 +4,7 @@ Every claim `DESIGN.md` and `README.md` make, one per line, as a reader from ano
 review. Each check in `test/` names the claims it
 tests; a claim no test can decide has a manual line below saying how it is held.
 
-183 claims, 152 tested, 31 manual.
+190 claims, 178 tested, 12 manual.
 
 ## Claims
 
@@ -116,7 +116,7 @@ C53 [procedure] hook-bench reads the same hook configs as init. | source: DESIGN
 
 C54 [data] Built-in bench samples per runtime are everyday calls a guard should let through, built from its rows: shell commands `ls -la` and `git status`, a file read and an edit where the runtime's file tools are known, a shell command after it ran, and a prompt. | source: DESIGN.md, hook-bench | wrong if: a required sample family is missing, samples are not shaped from that runtime's rows, or samples are crafted to match the guard rather than be let through.
 
-C55 [procedure] For each hook and each sample of its runtime selected by the hook's event and matcher, hook-bench spawns `/bin/sh -c <command>` N times with the payload on stdin, N set by `-n` and defaulting to 20, and reports nearest-rank p50 and p95 wall time. | source: DESIGN.md, hook-bench | wrong if: selection ignores event or matcher, the command is spawned another way, the default or percentile method differs.
+C55 [procedure] For each hook and each sample of its runtime selected by the hook's event and matcher, hook-bench spawns `/bin/sh -c <command>` once untimed as a warm-up and then N times with the payload on stdin, N set by `-n` and defaulting to 20, and reports nearest-rank p50 and p95 wall time of the N timed runs. | source: DESIGN.md, hook-bench | wrong if: selection ignores event or matcher, the warm-up is timed or absent, the command is spawned another way, or the default or percentile method differs.
 
 C56 [control] A hook that exits nonzero, times out using the settings timeout with default 10 seconds, or is killed on a sample is reported REFUSED with the reason, is not timed, and makes hook-bench exit 1. | source: DESIGN.md, hook-bench | wrong if: failed runs are timed as successful, the reason or REFUSED marker is absent, or bench exits 0.
 
@@ -124,7 +124,7 @@ C57 [procedure] With `--wrap`, hook-bench also times the hook through `hookc <na
 
 C58 [control] Every wrapped bench run must give byte-identical stdout, stderr and exit code to the direct run on the same payload; any difference is reported MISMATCH and hook-bench exits 1. | source: DESIGN.md, hook-bench | wrong if: a difference in any stream or status is ignored or bench exits 0.
 
-C59 [procedure] `--payload FILE` adds a recorded payload to the bench samples. | source: DESIGN.md, hook-bench | wrong if: the option is absent, replaces all built-ins rather than adding, or the file is not used as a payload.
+C59 [procedure] `--payload FILE` adds a recorded payload to the bench samples, up to 128 recorded payloads; a 129th is a usage error and exits 2. | source: DESIGN.md, hook-bench | wrong if: the option is absent, replaces all built-ins rather than adding, the file is not used as a payload, more than 128 are accepted, or a 129th does not exit 2 as a usage error.
 
 C60 [forbidden] The compactor removes only copies of an identical line and pass-shaped lines of a known tool, counts every removal in a marker line except overwritten carriage-return pieces, never removes a line holding a guard word or file:line location unless it is an identical copy of a line that stays, and reads no model, network or config. | source: DESIGN.md, Compactor: hookc compact | wrong if: any other kind of line is removed, removals are uncounted, guarded original lines disappear, or compaction depends on a model, network or config.
 
@@ -342,13 +342,13 @@ C167 [parameter] Trigger matching uses substrings and POSIX extended regular exp
 
 C168 [parameter] hookc supports macOS and Linux and does not support Windows. | source: README.md, Limits | wrong if: either supported platform is absent or Windows is represented as supported.
 
-C169 [quantity] `make test` runs 20,293 checks, each naming a claim in docs/CLAIMS.md. | source: README.md, Tests | wrong if: the check count differs or checks do not name claim IDs.
+C169 [quantity] `make test` runs 20,345 checks, each naming a claim in docs/CLAIMS.md. | source: README.md, Tests | wrong if: the check count differs or checks do not name claim IDs.
 
 C170 [control] The reported gate suite uses 291 payloads through four reference hooks, directly and through hookc, with exit code, stdout and stderr byte-identical on all 1,164 pairs and sentinel behavior checked against an independent Python model. | source: README.md, Tests | wrong if: the payload, hook or pair counts differ, byte equality is incomplete, or the independent sentinel check is absent.
 
 C171 [control] The reported compactor and audit suites compare byte-identical output with independent Python models written from DESIGN.md on every generated log, adversarial case and mode, and every trace under five pricings. | source: README.md, Tests | wrong if: either oracle is not independent or any generated log, adversarial case, mode, trace or pricing arm is omitted.
 
-C172 [control] `make mutate` applies 61 mutants to the C source and requires every one to fail the suite. | source: README.md, Tests | wrong if: the mutant count differs or any mutant passes.
+C172 [control] `make mutate` applies 64 mutants to the C source and requires every one to fail the suite. | source: README.md, Tests | wrong if: the mutant count differs or any mutant passes.
 
 C173 [vague] The gate decides in under 2 ms whether a hook could act on an event, and every call the gate ignores exits in under 2 ms. | source: README.md, introduction and flow diagram; DESIGN.md, hookc design | wrong if: the performance claim is not directly checkable as stated because payload, hook, machine, percentile and measurement method are unspecified; the design would have to fix those conditions.
 
@@ -374,36 +374,42 @@ C184 [parameter] hook-bench, like hookc, uses libc only. | source: README.md, In
 
 C185 [control] The reported runtime suite uses 280 golden payloads, each in one runtime's documented shape, through 15 reference hooks that read those shapes, with each entry's `runtime` set and with it detected, producing 8,400 gated runs byte-identical to the direct hook runs with sentinel behavior checked against the model. | source: README.md, Tests | wrong if: any payload, hook, runtime-arm or run count differs, byte equality is incomplete, or the sentinel check is absent.
 
+C186 [procedure] In hook-bench sample selection, where the runtime applies a matcher, a tool sample is selected only when its tool name matches the whole matcher as an anchored POSIX extended regex, and a `beforeShellExecution` sample is selected only when its command contains a match. | source: DESIGN.md, hook-bench | wrong if: tool matching is unanchored or not POSIX ERE, shell-command selection requires a whole-command match rather than containment, or either event family ignores the matcher where the runtime applies it.
+
+C187 [procedure] Prompt events and file events without a tool ignore the matcher in hook-bench sample selection, as the runtimes do. | source: DESIGN.md, hook-bench | wrong if: the matcher filters a prompt sample or a file-event sample that has no tool.
+
+C188 [procedure] An empty or `*` hook-bench matcher selects all samples; a matcher that is not a valid regex selects an equal tool name or a command containing it. | source: DESIGN.md, hook-bench | wrong if: an empty or wildcard matcher does not select all, or an invalid regex is treated as a regex error or selects nothing rather than falling back as stated.
+
+C189 [parameter] A hookc.toml file over 1 MiB makes the whole config invalid. | source: DESIGN.md, Config: hookc.toml | wrong if: an oversized config is accepted, truncated, or invalidated only in part.
+
+C190 [procedure] A named Antigravity hook with `"enabled": false` is skipped when hook configs are read, as Antigravity skips it. | source: DESIGN.md, Other modes | wrong if: a disabled named Antigravity hook creates entries or is read as enabled.
+
+C191 [procedure] A hook config file over 4 MiB is skipped with a note on stderr. | source: DESIGN.md, Other modes | wrong if: an oversized hook config is read, aborts the other files, or is skipped without the stderr note.
+
+C192 [data] In a trace, `model` is optional; a string model is compared byte for byte, NUL included, and any non-string model value counts as absent. | source: DESIGN.md, Prefix audit: traces | wrong if: model is required, comparison normalizes text or stops at NUL, or a non-string model is rejected or treated as present.
+
 ## Manual
 
 C1 manual: build property; Makefile links src/*.c with -lm only (the C standard library's math part), every #include is a libc header; CI builds it on Linux and macOS.
+
 C15 manual: scope of src/runtime.c, whose RUNTIMES and EVENT_ROWS tables hold five runtimes and no opencode or pi row; docs/RUNTIMES.md records the in-process contracts.
-C122 manual: benchmarks/run.py writes both results files from one `make bench` run on gen.py's seeded inputs; latencies need real hardware, not CI.
-C123 manual: Table 1 layout is benchmarks/run.py dispatch(); read off benchmarks/results-linux.md and results-macos.md.
+
 C126 manual: scope cuts, held by construction: config.c accepts only the documented keys, init and hook-bench only read hook configs (C47 test), a skip writes the entry's skip_stdout (C2 runtime differential).
+
 C127 manual: src/compact.c takes no config path and opens no file; its removal classes are fixed by the compactor differential (C135).
+
 C128 manual: src/audit.c has no socket or tokenizer code and links libc only; it reads the given file or stdin.
+
 C134 manual: `make` builds with -Wall -Wextra -Werror and `make asan` reruns the suite under ASan and UBSan; both are CI steps on Linux.
-C146 manual: benchmarks/run.py constants (200 runs per row, 40 per log), measured by `make bench`.
+
 C147 manual: hardware of the committed benchmarks/results-linux.md and results-macos.md runs; byte counts come from gen.py's seeded inputs.
-C148 manual: README value rounds benchmarks/results-*.md Table 1 (python 30.51 / 18.549 ms).
-C149 manual: README value rounds benchmarks/results-*.md Table 1 (node 45.452 / 44.937 ms).
-C150 manual: README value rounds benchmarks/results-*.md Table 1 (bash 6.646 ms Linux).
-C151 manual: README value rounds benchmarks/results-*.md Table 1 (hookc+python 1.008 ms Linux).
-C152 manual: README row copies benchmarks/results-*.md Table 2 (pytest).
-C153 manual: README row copies benchmarks/results-*.md Table 2 (cargo).
-C154 manual: README row copies benchmarks/results-*.md Table 2 (jest).
-C155 manual: README row copies benchmarks/results-*.md Table 2 (make).
-C156 manual: README row copies benchmarks/results-*.md Table 2 (git-diff).
-C157 manual: README row copies benchmarks/results-*.md Table 2 (1mib-mixed).
-C158 manual: README row copies benchmarks/results-*.md Table 2 (buried-suite).
-C159 manual: README row copies benchmarks/results-*.md Table 3 (stable).
-C160 manual: README row copies benchmarks/results-*.md Table 3 (timestamp-in-system).
-C161 manual: README row copies benchmarks/results-*.md Table 3 (tool-reorder).
-C162 manual: README row copies benchmarks/results-*.md Table 3 (instructions-prepended).
-C163 manual: README range is the Table 3 p50 column of benchmarks/results-*.md.
+
 C164 manual: Makefile `install: all` copies hookc and hook-bench to $(PREFIX)/bin; two lines, read by review.
+
 C168 manual: platform scope; CI runs Linux and macOS, nothing builds for Windows.
+
 C169 manual: the README count is the "N passed" line `make test` prints at the release commit.
+
 C173 manual: README, flow diagram and DESIGN.md now all say under 2 ms, the measured p50 (C151); C133 bounds it in the suite.
+
 C184 manual: hook-bench links the same libc-only sources as hookc (Makefile), plus -lm.

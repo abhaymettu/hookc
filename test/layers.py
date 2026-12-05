@@ -356,8 +356,8 @@ def _audit_controls(s, audit_bytes, run):
             "C107 C108 C109 a model change resets the prefix to 0")
     r = rep(TRACES["model-nul"])
     s.check([i["cause"] for i in r["invalidations"]] == ["model-change"] and r["invalidations"][0]["offset"] == 0,
-            "C107 models that differ only after a NUL byte are a model change", json.dumps(r)[:300])
-    s.check(rep(TRACES["model-not-string"])["invalidations"] == [], "C107 a non-string model counts as absent")
+            "C107 C192 models that differ only after a NUL byte are a model change", json.dumps(r)[:300])
+    s.check(rep(TRACES["model-not-string"])["invalidations"] == [], "C192 a non-string model counts as absent")
     s.check(rep(TRACES["truncated"])["invalidations"] == [], "C107 a request that is a prefix of the last is no loss")
     r = rep(TRACES["system-edit"])
     s.check(r["invalidations"][0]["volatile"] == "timestamp", "C110 a changed timestamp is named as the cause")
