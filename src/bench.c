@@ -23,7 +23,8 @@ extern char **environ;
 
 #define DEFAULT_RUNS 20
 #define DEFAULT_TIMEOUT_S 10.0
-#define MAX_SAMPLES 128
+#define MAX_PAYLOADS 128
+#define MAX_SAMPLES (2 * MAX_PAYLOADS) /* the other half holds the built-in samples of every runtime */
 
 typedef struct {
     const char *runtime; /* NULL for a recorded payload: any runtime with a row for its event */
@@ -94,7 +95,10 @@ static void json_escape(char *o, size_t cap, const char *s) {
 
 static int add_sample(sample *s, int *ns, const char *runtime, const char *label, const char *event, const char *tool,
                       const char *cmd, const char *body, size_t len) {
-    if (*ns >= MAX_SAMPLES) return -1;
+    if (*ns >= MAX_SAMPLES) {
+        fputs("hook-bench: too many samples\n", stderr);
+        return -1;
+    }
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/payload-%d.json", tmpdir, *ns);
     FILE *f = fopen(path, "wb");
@@ -423,7 +427,11 @@ int main(int argc, char **argv) {
             }
         } else if (!strcmp(argv[i], "--wrap")) {
             wrap = 1;
-        } else if (!strcmp(argv[i], "--payload") && i + 1 < argc && np < MAX_SAMPLES - 8) {
+        } else if (!strcmp(argv[i], "--payload") && i + 1 < argc) {
+            if (np == MAX_PAYLOADS) {
+                fprintf(stderr, "hook-bench: at most %d --payload files\n", MAX_PAYLOADS);
+                return 2;
+            }
             payloads[np++] = argv[++i];
         } else if (!strcmp(argv[i], "--hookc") && i + 1 < argc) {
             snprintf(hookc_path, sizeof(hookc_path), "%s", argv[++i]);

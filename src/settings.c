@@ -34,6 +34,7 @@ static char *read_file(const char *path, size_t *len) {
     fclose(f);
     if (!buf || n > MAX_SETTINGS) {
         free(buf);
+        *len = n;
         return NULL;
     }
     *len = n;
@@ -181,9 +182,12 @@ static void add_event(hook **head, const runtime_info *rt, const char *label, co
 }
 
 static void collect_file(hook **head, const runtime_info *rt, const char *path, const char *label) {
-    size_t len;
+    size_t len = 0;
     char *buf = read_file(path, &len);
-    if (!buf) return;
+    if (!buf) {
+        if (len > MAX_SETTINGS) fprintf(stderr, "hookc: %s is over 4 MiB, skipped\n", label);
+        return;
+    }
     jnode *root;
     if (json_parse(buf, len, &root) != 0) {
         fprintf(stderr, "hookc: %s is not valid JSON, skipped\n", label);

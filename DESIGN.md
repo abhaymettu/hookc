@@ -103,7 +103,7 @@ skip_stdout = ""            # optional: the stdout of a skip, the hook's reply t
   reports it.
 - TOML subset: `[name]` tables (bare or quoted names), `key = "basic"` or `'literal'` strings, arrays of strings
   (multi-line, trailing comma), `#` comments. Anything else, an unknown key or runtime, a duplicate key or table,
-  or a regex that does not compile makes the whole config invalid.
+  or a regex that does not compile makes the whole config invalid, as does a file over 1 MiB.
 
 ## Decision order (run mode)
 
@@ -141,8 +141,8 @@ differ from the real hook's.
   Layouts: grouped (`hooks.<event>[].{matcher, hooks[].{type, command, timeout}}`: claude-code, codex, gemini-cli;
   a handler without `type` counts as a command), flat (`hooks.<event>[].{command, matcher, timeout}`: cursor) and
   named (`<hook name>.<event>[]`, each element a grouped `{matcher, hooks[]}` or a flat handler: antigravity).
-  Only command handlers with a non-empty `command` string are read; a file that is not JSON is skipped with a note
-  on stderr.
+  Only command handlers with a non-empty `command` string are read; a named antigravity hook with `"enabled": false`
+  is skipped, as Antigravity skips it. A file that is not JSON, or is over 4 MiB, is skipped with a note on stderr.
 - `hookc init [--runtime R] [-c path]`: reads every runtime's hook configs (or R's), writes a starter `hookc.toml`
   (refuses to overwrite), one entry per distinct (runtime, event, matcher, command) for hooks on events that have a
   row and are not already gated by hookc, with empty triggers. It prints, per hook, the command line to change by
@@ -163,16 +163,20 @@ differ from the real hook's.
 
 - Reads the same hook configs. Built-in samples, per runtime, are everyday calls a guard should let through, built
   from its rows: a shell command (`ls -la`, `git status`), a file read and an edit where the runtime's file tools
-  are known, a shell command after it ran, and a prompt. For each hook and each sample of its runtime that its
-  event and matcher select, it spawns `/bin/sh -c <command>` N times (`-n`, default 20) with the payload on stdin and
-  reports p50 and p95 wall time (nearest rank).
+  are known, a shell command after it ran, and a prompt. A sample is selected by the hook's event, and by its matcher
+  where the runtime applies one: a tool sample's tool name must match the whole matcher (POSIX extended regex,
+  anchored), and a `beforeShellExecution` sample's command must contain a match. Prompt events and file events
+  without a tool ignore the matcher, as the runtimes do. An empty or `*` matcher selects all; a matcher that is not a
+  valid regex selects an equal tool name or a command containing it. For each hook and each sample of its runtime
+  it selects, hook-bench spawns `/bin/sh -c <command>` once untimed (the warm-up), then N times (`-n`, default 20)
+  with the payload on stdin, and reports p50 and p95 wall time of the N (nearest rank).
 - Vacuous-truth guard: a hook that exits non-zero, times out (settings `timeout`, default 10 s) or is killed on a
   sample is reported REFUSED with the reason, not timed, and hook-bench exits 1.
 - `--wrap`: also times the hook through hookc (`hookc <name> -- <command>`, the name derived as `hookc init` does;
   an already wrapped hook is compared against its inner command). Every wrapped run must give byte-identical stdout,
   stderr and exit code to the direct run on the same payload; any difference is reported MISMATCH and hook-bench
   exits 1.
-- `--payload FILE` adds a recorded payload of your own.
+- `--payload FILE` adds a recorded payload of your own, up to 128; a 129th is a usage error (exit 2).
 
 ## Compactor: hookc compact
 
@@ -306,7 +310,7 @@ and stable. `stable_prefix_bytes` is the offset of the first span, or the file s
 
 One API request body per line (JSONL), as an API proxy logs it: Anthropic Messages (`tools`, `system`,
 `messages`), OpenAI Chat (`tools`, `messages`) or Gemini (`tools`, `systemInstruction`, `contents`), each with an
-optional `model`. An agent's session transcript does not hold the system prompt or tools, so it is not a trace.
+optional `model` (a string, compared byte for byte, a NUL included; any other value counts as absent). An agent's session transcript does not hold the system prompt or tools, so it is not a trace.
 Every non-empty line (empty: no bytes) must be a strict-JSON object with no repeated top-level key whose messages
 value is an array (tools an array and the system value a string, array or object, when present), at most 64 MiB,
 else the audit refuses (exit 2) naming the line: no numbers from part of a file.

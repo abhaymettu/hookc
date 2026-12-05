@@ -705,6 +705,50 @@ def readme_measured(s, committed):
         s.check(span in readme, f"C163 README audit latency range on {o} is Table 3's p50 span", span)
 
 
+def stated_limits(s):
+    """DESIGN.md stated limits: hook-bench matcher scope (C55), oversized config files, the payload cap, invalid-regex
+    matchers, the warm-up run."""
+    # C55 a prompt hook and a no-tool file hook are timed whatever their matcher says: the runtimes apply no matcher
+    # on those events, so neither does hook-bench.
+    counter = os.path.join(s.tmp, "lim-count")
+    count_hook = f"echo x >> {shlex.quote(counter)}"
+    env, proj = settings_home(s, "lim-prompt", {"UserPromptSubmit": [group("zzz", count_hook)]})
+    write(os.path.join(env["HOME"], ".cursor", "hooks.json"),
+          json.dumps({"version": 1, "hooks": {"beforeReadFile": [{"command": count_hook, "matcher": "zzz"}]}}))
+    code, out, err = s.run([s.bench, "-n", "2"], env=env, cwd=proj, timeout=120)
+    text = out.decode()
+    s.check(code == 0 and "skipped" not in text and text.count("\n  p50/p95") == 2,
+            "C55 prompt and no-tool file hooks are timed despite a matcher that names no tool", f"exit {code}\n" + text + err.decode())
+    # C55 an invalid-regex matcher falls back to an exact tool name (substring of a command): a recorded payload whose
+    # tool is literally "Bash[" is timed by a hook whose matcher is "Bash[".
+    env2, proj2 = settings_home(s, "lim-regex", {"PreToolUse": [group("Bash[", "true")]})
+    pay = write(os.path.join(s.tmp, "lim-regex", "p.json"), json.dumps(
+        {"hook_event_name": "PreToolUse", "tool_name": "Bash[", "tool_input": {"command": "ls"}}))
+    code, out, _ = s.run([s.bench, "-n", "2", "--payload", pay], env=env2, cwd=proj2, timeout=60)
+    s.check(code == 0 and "p50" in out.decode(), "C55 an invalid-regex matcher selects by exact tool name", out.decode())
+    # A hook config file over 4 MiB is skipped with a note, not silently.
+    env3, proj3 = settings_home(s, "lim-big", {})
+    write(os.path.join(env3["HOME"], ".claude", "settings.json"),
+          json.dumps({"hooks": {"PreToolUse": [group("Bash", "true")]}}) + " " * (4 * 1024 * 1024))
+    code, out, err = s.run([s.hookc, "init", "-c", os.path.join(s.tmp, "lim-big", "x.toml")], env=env3, cwd=proj3)
+    s.check(b"over 4 MiB, skipped" in err, "a hook config file over 4 MiB is skipped with a note", err.decode()[-300:])
+    # A hookc.toml over 1 MiB is invalid: the hook runs.
+    big = write(os.path.join(s.tmp, "lim-big", "big.toml"),
+                '[g]\nfield = "command"\ncontains = ["zzz"]\n' + "#" * (1024 * 1024) + "\n")
+    payload = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}})
+    code, out, _ = s.run([s.hookc, "-c", big, "g", "--", "sh", "-c", "echo ran"], stdin=payload.encode())
+    s.check(code == 0 and out == b"ran\n", "a hookc.toml over 1 MiB is invalid, so the hook runs", f"{code} {out!r}")
+    # hook-bench takes 128 --payload files beside every runtime's built-in samples, and refuses a 129th with a reason.
+    args = []
+    for _ in range(128):
+        args += ["--payload", pay]
+    code, out, err = s.run([s.bench, "-n", "1"] + args, env=env2, cwd=proj2, timeout=120)
+    s.check(code == 0 and b"too many" not in err, "hook-bench takes 128 --payload files", err.decode()[-200:])
+    code, _, err = s.run([s.bench, "--payload", pay] + args, env=env2, cwd=proj2)
+    s.check(code == 2 and b"at most 128 --payload" in err, "hook-bench refuses a 129th --payload with a reason",
+            err.decode()[-200:])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bin", default=".")
@@ -719,6 +763,7 @@ def main():
             return
         if a.steps == "bench":
             bench_tables(s)
+            stated_limits(s)
             return
         if a.steps == "config":
             for step in (config_strictness, config_paths, init_mode, init_runtimes, pi_shim):
@@ -729,6 +774,7 @@ def main():
                 step(s)
             bench(s, not a.no_latency)
             bench_tables(s)
+            stated_limits(s)
         layers.compat_suite(s, write)
         layers.compact_suite(s, not a.no_latency)
         layers.audit_suite(s, not a.no_latency)

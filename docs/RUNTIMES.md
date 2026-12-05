@@ -84,7 +84,8 @@ Tool names: Claude Code `Bash`, `Read`, `Edit`, `Write`, `MultiEdit`, `NotebookE
 ### Antigravity
 
 - Config: `hooks.json` in a customization root: `.agents/hooks.json` in a project, `~/.gemini/config/hooks.json`
-  globally; `{"<hook name>": {"<Event>": [...]}}`, tool events grouped under `matcher`, others a flat list.
+  globally; `{"<hook name>": {"<Event>": [...]}}`, tool events grouped under `matcher`, others a flat list. A hook
+  with `"enabled": false` is off ("Defaults to `true`").
   Launched as `sh -c` in the directory holding `hooks.json`. All payload keys are camelCase.
 - `PreToolUse` reads `{"decision": "allow"|"deny"|"ask"|"force_ask"}`; `"allow"` skips the permission prompt, so it
   is not a no-op. A hook that prints it on every call it ignores sets `skip_stdout` to those exact bytes.
