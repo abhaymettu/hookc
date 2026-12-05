@@ -173,7 +173,7 @@ def runtime_differential(s):
             for tag, gated, reached, want in res[1:]:
                 key = (tag, own, want)
                 counts[key] = counts.get(key, 0) + 1
-                claim = "C2 C21 C22 C143" if own else "C18 C19 C21 C22 C144"
+                claim = "C2 C21 C22 C143 C185" if own else "C18 C19 C21 C22 C144"
                 s.check(direct == gated, f"{claim} runtime differential ({tag}) {name} x {entry}",
                         f"direct={direct!r:.200}\n     hookc={gated!r:.200}")
                 s.check(reached == (want == "run"), f"C4 C5 C6 C7 C8 C9 C10 C11 C12 C13 C14 C17 C18 C19 C20 C27 C33 C34 C35 C36 runtime sentinel ({tag}) {name} x {entry}",
@@ -576,7 +576,7 @@ def bench(s, latency):
             assert oracle.decide(raw, entries[f"cmd-{rt}"]) == "skip", rt
             argv = [s.hookc, "-c", RT_CONFIG, f"cmd-{rt}", "--", "false"]
             p50 = layers._p50(argv, raw, 40)
-            s.check(p50 < 10.0, f"C133 C183 {rt}: hookc p50 for a no-match shell call < 10 ms", f"p50 {p50:.2f} ms")
+            s.check(p50 < 10.0, f"C133 {rt}: hookc p50 for a no-match shell call < 10 ms", f"p50 {p50:.2f} ms")
     # C55 -n, C59 --payload, C43 C53 C54 C55 the project settings file is read: the Read hook runs 1 warm-up + n per sample.
     if os.path.exists(counter):
         os.unlink(counter)
