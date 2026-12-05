@@ -412,7 +412,7 @@ def bench(s, latency):
     text = out.decode()
     s.check(code == 0 and "guard_rm" in text and "hookc" in text and "REFUSED" not in text and "MISMATCH" not in text,
             "C38/C42 bench --wrap times direct and through hookc", text + err.decode())
-    m = re.search(r"guard_rm  PreToolUse Bash\n  direct +([\d.]+) ms +([\d.]+) ms\n  hookc +([\d.]+) ms +([\d.]+) ms", text)
+    m = re.search(r"guard_rm  claude-code PreToolUse Bash\n  direct +([\d.]+) ms +([\d.]+) ms\n  hookc +([\d.]+) ms +([\d.]+) ms", text)
     s.check(m is not None, "bench prints p50 and p95 rows", text)
     if m and latency:
         p50 = float(m.group(3))

@@ -5,7 +5,7 @@ PREFIX  ?= /usr/local
 PYTHON  ?= python3
 SAN     := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
 
-COMMON  := src/json.c src/config.c src/settings.c
+COMMON  := src/json.c src/config.c src/settings.c src/runtime.c
 HDRS    := $(wildcard src/*.h)
 
 all: hookc hook-bench

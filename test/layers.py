@@ -415,4 +415,4 @@ def compat_suite(s, write):
             s.check(code == 0 and ran == should_run and out == (b"hook-out\n" if should_run else b""),
                     f"C54 C94 entry named {name} still gates ({cmd!r} -> {'run' if should_run else 'skip'})")
     code, out, _ = s.run([s.hookc, "--version"])
-    s.check(out == b"hookc 0.2.1\n", "C54 version 0.2.1")
+    s.check(out == b"hookc 0.3.0\n", "C54 version 0.3.0")

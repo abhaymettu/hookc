@@ -1,7 +1,8 @@
-/* hookc: a native gate in front of a Claude Code hook. See DESIGN.md for the decision order. */
+/* hookc: a native gate in front of an agent runtime's tool-call hook. See DESIGN.md for the decision order. */
 #include "cmds.h"
 #include "config.h"
 #include "json.h"
+#include "runtime.h"
 #include "settings.h"
 
 #include <errno.h>
@@ -15,13 +16,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#define HOOKC_VERSION "0.2.1"
+#define HOOKC_VERSION "0.3.0"
 
 enum { SKIP = 0, RUN = 1 };
 
 static const char USAGE[] =
-    "usage: hookc [-c config] <name> -- <hook command...>   gate a hook (the settings.json command)\n"
-    "       hookc init [-c config]                          write a starter config from settings.json\n"
+    "usage: hookc [-c config] <name> -- <hook command...>   gate a hook (the command in a runtime's hook config)\n"
+    "       hookc init [--runtime R] [-c config]            write a starter config from the runtimes' hook configs\n"
     "       hookc check [-c config]                         validate the config\n"
     "       hookc compact [--mode M] [--hook]               shorten build, test and diff output (stdin)\n"
     "       hookc prefix-audit [--json] [--check] FILE      find what breaks prompt-cache prefix reuse\n";
@@ -49,15 +50,14 @@ static int triggers_match(const entry *e, const char *s) {
 static int decide_payload(const char *buf, size_t len, const entry *e) {
     jnode *root;
     if (json_parse(buf, len, &root) != 0) return RUN;
-    int d = RUN;
-    const jnode *ev, *tool, *input, *field;
+    int d = RUN, field = field_parse(e->field);
+    const event_row *row;
+    const jnode *tool, *v;
     if (root->type != J_OBJ || json_has_dup_keys(root) != 0) goto out;
-    if (json_member(root, "hook_event_name", &ev) != 1 || ev->type != J_STR) goto out;
-    int tool_event = jstr_is(ev, "PreToolUse") || jstr_is(ev, "PostToolUse");
-    if (!tool_event && !jstr_is(ev, "UserPromptSubmit")) goto out;
-    if (e->event && !jstr_is(ev, e->event)) goto out;
-    if (tool_event && e->has_tools) {
-        if (json_member(root, "tool_name", &tool) != 1 || tool->type != J_STR) goto out;
+    if (!(row = event_resolve(root, e->runtime, field))) goto out;
+    if (e->event && kind_parse(e->event) != row->kind && strcmp(e->event, row->event) != 0) goto out;
+    if (row->tool && e->has_tools) {
+        if (path_resolve(root, row->tool, &tool) != P_STRING) goto out;
         int listed = 0;
         for (size_t i = 0; i < e->tools.n; i++) listed |= jstr_is(tool, e->tools.v[i]);
         if (!listed) {
@@ -65,28 +65,19 @@ static int decide_payload(const char *buf, size_t len, const entry *e) {
             goto out;
         }
     }
-    if (strcmp(e->field, "prompt") == 0) {
-        if (json_member(root, "prompt", &field) != 1) goto out;
-    } else {
-        if (json_member(root, "tool_input", &input) != 1 || input->type != J_OBJ || json_has_dup_keys(input) != 0)
-            goto out;
-        if (json_member(input, e->field, &field) != 1) goto out;
+    const jnode *present[MAX_PATHS];
+    int n = 0;
+    for (int k = 0; k < MAX_PATHS && row->field[field][k]; k++) {
+        int r = path_resolve(root, row->field[field][k], &v);
+        if (r == P_DOUBT) goto out;
+        if (r == P_STRING) present[n++] = v;
     }
-    if (field->type != J_STR || memchr(field->str, '\0', field->len)) goto out;
-    d = triggers_match(e, field->str) ? RUN : SKIP;
+    if (n == 0) goto out;
+    d = SKIP;
+    for (int k = 0; k < n; k++)
+        if (triggers_match(e, present[k]->str)) d = RUN;
 out:
     json_free(root);
-    return d;
-}
-
-static int decide(const char *buf, size_t len, int oversized, const char *cfg_path, const char *name) {
-    if (oversized || !cfg_path || !name) return RUN;
-    entry *cfg;
-    char err[512];
-    if (config_load(cfg_path, &cfg, err, sizeof(err)) != 0) return RUN;
-    const entry *e = config_find(cfg, name);
-    int d = e ? decide_payload(buf, len, e) : RUN;
-    config_free(cfg);
     return d;
 }
 
@@ -99,6 +90,20 @@ static int write_all(int fd, const char *p, size_t n) {
         n -= (size_t)w;
     }
     return 0;
+}
+
+/* SKIP writes the entry's skip_stdout; a failed write runs the hook instead, so doubt never ends in exit 0. */
+static int decide(const char *buf, size_t len, int oversized, const char *cfg_path, const char *name) {
+    if (oversized || !cfg_path || !name) return RUN;
+    entry *cfg;
+    char err[512];
+    if (config_load(cfg_path, &cfg, err, sizeof(err)) != 0) return RUN;
+    const entry *e = config_find(cfg, name);
+    int d = e ? decide_payload(buf, len, e) : RUN;
+    if (d == SKIP && e->skip_stdout && e->skip_stdout[0] && write_all(STDOUT_FILENO, e->skip_stdout, strlen(e->skip_stdout)) != 0)
+        d = RUN;
+    config_free(cfg);
+    return d;
 }
 
 /* Hand the exact stdin bytes to cmd and exec it: buf, then (when more) whatever stdin still holds. */
@@ -271,9 +276,15 @@ static void json_string(FILE *f, const char *s) {
     fputc('"', f);
 }
 
-static int gated_event(const char *ev) {
-    return !strcmp(ev, "PreToolUse") || !strcmp(ev, "PostToolUse") || !strcmp(ev, "UserPromptSubmit");
+/* The first row for a hook's (runtime, event); NULL when the event has none. */
+static const event_row *hook_row(const hook *h) {
+    for (size_t i = 0; i < N_EVENT_ROWS; i++)
+        if (!strcmp(EVENT_ROWS[i].runtime, h->runtime) && !strcmp(EVENT_ROWS[i].event, h->event)) return &EVENT_ROWS[i];
+    return NULL;
 }
+
+/* A hook init writes an entry for: its event has a row and it is not gated yet. */
+static int ungated(const hook *h) { return hook_row(h) && strcmp(h->command, h->real) == 0; }
 
 /* A matcher that is a plain list of tool names (Bash, Write|Edit). */
 static int simple_matcher(const char *m) {
@@ -285,23 +296,17 @@ static int simple_matcher(const char *m) {
     return m[0] != '|' && m[strlen(m) - 1] != '|' && !strstr(m, "||");
 }
 
-static int matcher_has(const char *m, const char *tool) {
-    size_t n = strlen(tool);
-    for (const char *p = m; *p;) {
-        size_t k = strcspn(p, "|");
-        if (k == n && !memcmp(p, tool, n)) return 1;
-        p += k + (p[k] == '|');
-    }
-    return 0;
-}
-
 static const char *starter_field(const hook *h) {
-    if (!strcmp(h->event, "UserPromptSubmit")) return "prompt";
-    if (!simple_matcher(h->matcher) || matcher_has(h->matcher, "Bash")) return "command";
-    static const char *const path_tools[] = {"Edit", "Write", "MultiEdit", "Read", "NotebookEdit", NULL};
+    const event_row *row = hook_row(h);
+    static const char *const names[F_COUNT] = {"command", "file_path", "prompt"};
+    if (row->kind == KIND_PROMPT) return "prompt";
+    if (!row->tool) return names[row->field[F_COMMAND][0] ? F_COMMAND : F_FILE_PATH];
+    const runtime_info *rt = runtime_find(h->runtime);
+    if (!simple_matcher(h->matcher) || !row->field[F_FILE_PATH][0]) return "command";
     for (const char *p = h->matcher; *p;) {
         size_t k = strcspn(p, "|"), ok = 0;
-        for (int i = 0; path_tools[i]; i++) ok |= strlen(path_tools[i]) == k && !memcmp(p, path_tools[i], k);
+        for (int i = 0; i < 6 && rt->file_tools[i]; i++)
+            ok |= strlen(rt->file_tools[i]) == k && !memcmp(p, rt->file_tools[i], k);
         if (!ok) return "command";
         p += k + (p[k] == '|');
     }
@@ -310,21 +315,32 @@ static const char *starter_field(const hook *h) {
 
 static int init_mode(int argc, char **argv) {
     char buf[PATH_MAX], self[PATH_MAX];
+    const char *runtime = NULL;
+    if (argc >= 4 && strcmp(argv[2], "--runtime") == 0) {
+        runtime = argv[3];
+        if (!runtime_find(runtime)) {
+            fprintf(stderr, "hookc: unknown runtime %s (claude-code, codex, gemini-cli, cursor, antigravity)\n", runtime);
+            return 1;
+        }
+        argv[2] = argv[0];
+        argc -= 2;
+        argv += 2;
+    }
     const char *path = config_arg(argc, argv, buf, sizeof(buf));
     if (!path) {
         fputs(USAGE, stderr);
         return 1;
     }
-    hook *hooks = settings_collect();
+    hook *hooks = settings_collect(runtime);
     int n = 0;
     for (hook *h = hooks; h; h = h->next) {
-        if (!gated_event(h->event) || strcmp(h->command, h->real) != 0) continue;
+        if (!ungated(h)) continue;
         int dup = 0;
         for (hook *g = hooks; g != h; g = g->next) dup |= !strcmp(g->name, h->name);
         if (!dup) n++;
     }
     if (n == 0) {
-        printf("No ungated PreToolUse, PostToolUse or UserPromptSubmit hooks found; nothing written.\n");
+        printf("No ungated tool or prompt hooks found; nothing written.\n");
         settings_free(hooks);
         return 0;
     }
@@ -337,17 +353,19 @@ static int init_mode(int argc, char **argv) {
     }
     FILE *f = fdopen(fd, "w");
     fputs("# hookc.toml: the real hook runs when any trigger matches the field, or when hookc is unsure.\n"
-          "# An entry with no triggers is invalid, so its hook always runs. Validate with `hookc check`.\n",
+          "# An entry with no triggers is invalid, so its hook always runs. Validate with `hookc check`.\n"
+          "# A hook that prints a reply on calls it ignores needs skip_stdout set to that exact reply.\n",
           f);
     for (hook *h = hooks; h; h = h->next) {
-        if (!gated_event(h->event) || strcmp(h->command, h->real) != 0) continue;
+        if (!ungated(h)) continue;
         int dup = 0;
         for (hook *g = hooks; g != h; g = g->next) dup |= !strcmp(g->name, h->name);
         if (dup) continue;
-        fprintf(f, "\n# %s %s, from %s:\n#   ", h->event, h->matcher[0] ? h->matcher : "(all tools)", h->source);
+        fprintf(f, "\n# %s %s %s, from %s:\n#   ", h->runtime, h->event, h->matcher[0] ? h->matcher : "(all)",
+                h->source);
         for (const char *p = h->command; *p; p++) fputc(*p == '\n' ? ' ' : *p, f);
-        fprintf(f, "\n[%s]\nevent = \"%s\"\n", h->name, h->event);
-        if (strcmp(h->event, "UserPromptSubmit") && simple_matcher(h->matcher)) {
+        fprintf(f, "\n[%s]\nruntime = \"%s\"\nevent = \"%s\"\n", h->name, h->runtime, h->event);
+        if (hook_row(h)->tool && simple_matcher(h->matcher)) {
             fputs("tools = [", f);
             for (const char *p = h->matcher; *p;) {
                 size_t k = strcspn(p, "|");
@@ -364,9 +382,9 @@ static int init_mode(int argc, char **argv) {
     printf("Wrote %s (%d %s). Add triggers to each entry, then change these lines by hand:\n", path, n,
            n == 1 ? "entry" : "entries");
     for (hook *h = hooks; h; h = h->next) {
-        if (!gated_event(h->event) || strcmp(h->command, h->real) != 0) continue;
+        if (!ungated(h)) continue;
         char *wrapped = wrap_command(hookc_path, h->name, h->command);
-        printf("\n%s (%s %s)\n-  \"command\": ", h->source, h->event, h->matcher);
+        printf("\n%s (%s %s %s)\n-  \"command\": ", h->source, h->runtime, h->event, h->matcher);
         json_string(stdout, h->command);
         fputs("\n+  \"command\": ", stdout);
         json_string(stdout, wrapped);

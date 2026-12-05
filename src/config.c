@@ -1,10 +1,13 @@
 #include "config.h"
 
+#include "runtime.h"
+
 #include <regex.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define MAX_CONFIG (1024 * 1024)
 
@@ -182,15 +185,6 @@ static int read_array(reader *r, strlist *l) {
     }
 }
 
-static const char *const EVENTS[] = {"PreToolUse", "PostToolUse", "UserPromptSubmit", NULL};
-static const char *const FIELDS[] = {"command", "file_path", "prompt", NULL};
-
-static int in_set(const char *s, const char *const *set) {
-    for (int i = 0; set[i]; i++)
-        if (strcmp(s, set[i]) == 0) return 1;
-    return 0;
-}
-
 static entry *new_entry(reader *r, entry **head, char *name) {
     for (entry *e = *head; e; e = e->next) {
         if (strcmp(e->name, name) == 0) {
@@ -225,13 +219,14 @@ static int read_key(reader *r, char **out) {
     return 0;
 }
 
-enum { K_EVENT = 1, K_FIELD = 2, K_TOOLS = 4, K_CONTAINS = 8, K_REGEX = 16 };
+enum { K_EVENT = 1, K_FIELD = 2, K_TOOLS = 4, K_CONTAINS = 8, K_REGEX = 16, K_RUNTIME = 32, K_SKIP = 64 };
 
 static int set_key(reader *r, entry *e, const char *key) {
     static const struct {
         const char *name;
         unsigned bit;
-    } keys[] = {{"event", K_EVENT}, {"field", K_FIELD}, {"tools", K_TOOLS}, {"contains", K_CONTAINS}, {"regex", K_REGEX}};
+    } keys[] = {{"event", K_EVENT}, {"field", K_FIELD}, {"tools", K_TOOLS}, {"contains", K_CONTAINS}, {"regex", K_REGEX},
+                  {"runtime", K_RUNTIME}, {"skip_stdout", K_SKIP}};
     unsigned bit = 0;
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
         if (strcmp(key, keys[i].name) == 0) bit = keys[i].bit;
@@ -243,9 +238,10 @@ static int set_key(reader *r, entry *e, const char *key) {
     r->p++;
     skip_blank(r);
     if (r->p >= r->end) return fail(r, "missing value for %s", key);
-    if (bit == K_EVENT || bit == K_FIELD) {
+    if (bit == K_EVENT || bit == K_FIELD || bit == K_RUNTIME || bit == K_SKIP) {
         if (*r->p != '"' && *r->p != '\'') return fail(r, "%s takes a string", key);
-        return read_string(r, bit == K_EVENT ? &e->event : &e->field);
+        return read_string(r, bit == K_EVENT ? &e->event : bit == K_FIELD ? &e->field
+                                             : bit == K_RUNTIME ? &e->runtime : &e->skip_stdout);
     }
     if (*r->p != '[') return fail(r, "%s takes an array of strings", key);
     if (bit == K_TOOLS) e->has_tools = 1;
@@ -254,10 +250,14 @@ static int set_key(reader *r, entry *e, const char *key) {
 
 static int validate(entry *e, char *err, size_t errcap) {
     if (!e->field) return snprintf(err, errcap, "[%s]: field is required", e->name), -1;
-    if (!in_set(e->field, FIELDS))
+    if (field_parse(e->field) < 0)
         return snprintf(err, errcap, "[%s]: field must be command, file_path or prompt", e->name), -1;
-    if (e->event && !in_set(e->event, EVENTS))
-        return snprintf(err, errcap, "[%s]: event must be PreToolUse, PostToolUse or UserPromptSubmit", e->name), -1;
+    if (e->runtime && !runtime_find(e->runtime))
+        return snprintf(err, errcap, "[%s]: unknown runtime %s (claude-code, codex, gemini-cli, cursor, antigravity)",
+                        e->name, e->runtime), -1;
+    if (e->event && !kind_parse(e->event) && !native_event_known(e->runtime, e->event))
+        return snprintf(err, errcap, "[%s]: event must be pre-tool, post-tool, prompt or a native event name%s%s",
+                        e->name, e->runtime ? " of " : "", e->runtime ? e->runtime : ""), -1;
     if (e->contains.n == 0 && e->regex.n == 0)
         return snprintf(err, errcap, "[%s]: no triggers (contains or regex)", e->name), -1;
     for (size_t i = 0; i < e->contains.n; i++)
@@ -366,8 +366,10 @@ void config_free(entry *e) {
     while (e) {
         entry *next = e->next;
         free(e->name);
+        free(e->runtime);
         free(e->event);
         free(e->field);
+        free(e->skip_stdout);
         list_free(&e->tools);
         list_free(&e->contains);
         list_free(&e->regex);
@@ -385,7 +387,17 @@ const entry *config_find(const entry *list, const char *name) {
 int config_default_path(char *out, size_t cap) {
     const char *env = getenv("HOOKC_CONFIG");
     if (env && env[0]) return snprintf(out, cap, "%s", env) < (int)cap;
-    const char *home = getenv("HOME");
-    if (home && home[0]) return snprintf(out, cap, "%s/.claude/hookc.toml", home) < (int)cap;
-    return 0;
+    const char *home = getenv("HOME"), *xdg = getenv("XDG_CONFIG_HOME");
+    int ok;
+    if (xdg && xdg[0] == '/') ok = snprintf(out, cap, "%s/hookc/hookc.toml", xdg) < (int)cap;
+    else if (home && home[0]) ok = snprintf(out, cap, "%s/.config/hookc/hookc.toml", home) < (int)cap;
+    else return 0;
+    if (ok && access(out, F_OK) == 0) return 1;
+    char legacy[4096];
+    if (home && home[0] && snprintf(legacy, sizeof(legacy), "%s/.claude/hookc.toml", home) < (int)sizeof(legacy) &&
+        access(legacy, F_OK) == 0 && strlen(legacy) < cap) {
+        memcpy(out, legacy, strlen(legacy) + 1);
+        return 1;
+    }
+    return ok;
 }

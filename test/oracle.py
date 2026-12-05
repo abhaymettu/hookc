@@ -7,7 +7,30 @@ import tomllib
 
 MAX_STDIN = 4 * 1024 * 1024
 MAX_DEPTH = 64
-EVENTS = {"PreToolUse", "PostToolUse", "UserPromptSubmit"}
+# The runtime rows (DESIGN.md, Events and runtimes), restated: (runtime, event member, native event, kind, tool path,
+# {field: [paths]}).
+_TOOL = {"command": ["tool_input.command"], "file_path": ["tool_input.file_path"]}
+_AGY = {"command": ["toolCall.args.CommandLine"], "file_path": ["toolCall.args.TargetFile", "toolCall.args.AbsolutePath"]}
+ROWS = []
+for rt in ("claude-code", "codex"):
+    ROWS += [(rt, "hook_event_name", "PreToolUse", "pre-tool", "tool_name", _TOOL),
+             (rt, "hook_event_name", "PostToolUse", "post-tool", "tool_name", _TOOL),
+             (rt, "hook_event_name", "UserPromptSubmit", "prompt", None, {"prompt": ["prompt"]})]
+ROWS += [
+    ("gemini-cli", "hook_event_name", "BeforeTool", "pre-tool", "tool_name", _TOOL),
+    ("gemini-cli", "hook_event_name", "AfterTool", "post-tool", "tool_name", _TOOL),
+    ("gemini-cli", "hook_event_name", "BeforeAgent", "prompt", None, {"prompt": ["prompt"]}),
+    ("cursor", "hook_event_name", "preToolUse", "pre-tool", "tool_name", {"command": ["tool_input.command"]}),
+    ("cursor", "hook_event_name", "postToolUse", "post-tool", "tool_name", {"command": ["tool_input.command"]}),
+    ("cursor", "hook_event_name", "beforeShellExecution", "pre-tool", None, {"command": ["command"]}),
+    ("cursor", "hook_event_name", "beforeReadFile", "pre-tool", None, {"file_path": ["file_path"]}),
+    ("cursor", "hook_event_name", "afterFileEdit", "post-tool", None, {"file_path": ["file_path"]}),
+    ("cursor", "hook_event_name", "beforeSubmitPrompt", "prompt", None, {"prompt": ["prompt"]}),
+    ("antigravity", "hookEventName", "PreToolUse", "pre-tool", "toolCall.name", _AGY),
+    ("antigravity", "hookEventName", "PostToolUse", "post-tool", "toolCall.name", _AGY),
+    ("antigravity", "hookEventName", "PreInvocation", "prompt", None, {"prompt": ["lastUserInput"]}),
+]
+ABSENT, DOUBT = object(), object()
 # POSIX ERE patterns used by test/hookc.toml, restated as Python regexes over code points.
 ERE_TO_PY = {
     "rm[^[:alnum:]_-]*-": r"rm[^0-9A-Za-z_-]*-",
@@ -64,12 +87,37 @@ def load_entries(path):
         return tomllib.load(f)
 
 
+def resolve(doc, path):
+    """ABSENT, DOUBT or the decoded string."""
+    cur = doc
+    for key in path.split("."):
+        if not isinstance(cur, Obj) or cur.dups:
+            return DOUBT
+        if key not in cur:
+            return ABSENT
+        cur = cur[key]
+    if not isinstance(cur, str) or "\0" in cur:
+        return DOUBT
+    return cur
+
+
+def event_row(doc, entry):
+    """The row the payload's event resolves to, or None when unknown."""
+    field = entry["field"]
+    hits = [r for r in ROWS if entry.get("runtime", r[0]) == r[0]
+            and isinstance(doc.get(r[1]), str) and doc[r[1]] == r[2]]
+    if not hits:
+        return None
+    sig = {(r[3], r[4], tuple(r[5].get(field, []))) for r in hits}
+    return hits[0] if len(sig) == 1 else None
+
+
 def decide(raw, entry):
     if entry is None or len(raw) > MAX_STDIN:
         return "run"
     try:
         text = raw.decode("utf-8")
-        if text.startswith("﻿"):
+        if text.startswith("\ufeff"):
             return "run"
         doc = json.loads(text, object_pairs_hook=Obj, parse_constant=_reject_constant)
         _check(doc, 0)
@@ -77,28 +125,27 @@ def decide(raw, entry):
         return "run"
     if not isinstance(doc, Obj) or doc.dups:
         return "run"
-    found, ev = member(doc, "hook_event_name")
-    if found is not True or not isinstance(ev, str) or ev not in EVENTS:
+    row = event_row(doc, entry)
+    if row is None:
         return "run"
-    if "event" in entry and ev != entry["event"]:
+    _, _, native, kind, tool_path, fields = row
+    if "event" in entry and entry["event"] not in (kind, native):
         return "run"
-    if ev != "UserPromptSubmit" and "tools" in entry:
-        found, tool = member(doc, "tool_name")
-        if found is not True or not isinstance(tool, str):
+    if tool_path and "tools" in entry:
+        tool = resolve(doc, tool_path)
+        if tool is ABSENT or tool is DOUBT:
             return "run"
         if tool not in entry["tools"]:
             return "skip"
-    if entry["field"] == "prompt":
-        found, value = member(doc, "prompt")
-    else:
-        found, ti = member(doc, "tool_input")
-        if found is not True or not isinstance(ti, Obj) or ti.dups:
+    values = [resolve(doc, p) for p in fields.get(entry["field"], [])]
+    if any(v is DOUBT for v in values):
+        return "run"
+    values = [v for v in values if v is not ABSENT]
+    if not values:
+        return "run"
+    for value in values:
+        if any(s in value for s in entry.get("contains", [])):
             return "run"
-        found, value = member(ti, entry["field"])
-    if found is not True or not isinstance(value, str) or "\0" in value:
-        return "run"
-    if any(s in value for s in entry.get("contains", [])):
-        return "run"
-    if any(re.search(ERE_TO_PY[p], value) for p in entry.get("regex", [])):
-        return "run"
+        if any(re.search(ERE_TO_PY[p], value) for p in entry.get("regex", [])):
+            return "run"
     return "skip"
