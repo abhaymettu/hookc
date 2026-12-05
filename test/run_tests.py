@@ -37,7 +37,8 @@ class Suite:
         self.tmp = tempfile.mkdtemp(prefix="hookc-test-")
         self.env = dict(os.environ, HOME=os.path.join(self.tmp, "home"), LC_ALL="C.UTF-8")
         self.env.pop("HOOKC_CONFIG", None)
-        self.env.pop("CLAUDE_CONFIG_DIR", None)
+        for var in ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "XDG_CONFIG_HOME"):  # the suite's HOME decides every default path
+            self.env.pop(var, None)
         os.makedirs(self.env["HOME"])
 
     def check(self, ok, label, detail=""):
@@ -78,10 +79,10 @@ CATEGORIES = [
     ("C31", "nesting past 64 runs the hook, 64 is decided normally", ("depth-",)),
     ("C31", "lone surrogates run the hook, pairs decode", ("struct-lone-", "struct-reversed-pair", "escaped-emoji")),
     ("C20 C31", "a repeated key on the read path runs the hook", ("struct-dup-",)),
-    ("C34", "tool_name checks against tools", ("struct-tool-name-", "path-")),
+    ("C34 C181", "tool_name checks against tools, a NUL tool name runs", ("struct-tool-name-", "path-")),
     ("C20 C35", "a missing, non-string or NUL-holding field runs the hook",
      ("struct-tool-input-", "struct-command-", "struct-prompt-", "struct-path-", "escaped-nul")),
-    ("C36", "triggers match the decoded field", ("escaped-", "bash-trigger-")),
+    ("C36 C167", "triggers match the decoded field, as bytes", ("escaped-", "bash-trigger-")),
 ]
 
 
@@ -118,7 +119,7 @@ def differential(s):
                 agree[claim][1] += good
             if want == "skip":
                 s.check(gated == (0, b"", b""), f"C37 skip writes nothing: {name} x {hook}", repr(gated))
-            s.check(direct == gated, f"C21 C22 differential {name} x {hook}",
+            s.check(direct == gated, f"C21 C22 C129 C170 C175 C179 differential {name} x {hook}",
                     f"direct={direct[0]} {direct[1][:80]!r} {direct[2][-120:]!r}\n     hookc={gated[0]} "
                     f"{gated[1][:80]!r} {gated[2][-120:]!r}")
             s.check(reached == (want == "run"), f"C2 C20 C27 C30 C31 C32 C33 C34 C35 C36 sentinel {name} x {hook}",
@@ -126,8 +127,8 @@ def differential(s):
     for claim, label, _ in CATEGORIES:
         total, good = agree.get(label, [0, 0])
         s.check(total > 0 and good == total, f"{claim} {label}", f"{good}/{total} pairs agree")
-    s.check(len(corpus) >= 200, "C21 C22 corpus size", f"{len(corpus)} payloads")
-    s.check(runs >= 60, "C2 C20 C27 C30 C31 C32 C33 C34 C35 C36 run floor", f"{runs} run pairs")
+    s.check(len(corpus) >= 200, "C21 C22 C129 C170 corpus size", f"{len(corpus)} payloads")
+    s.check(runs >= 60, "C2 C20 C27 C30 C31 C32 C33 C34 C35 C36 C131 C175 run floor", f"{runs} run pairs")
     skips = len(jobs) - runs
     s.check(skips >= 200, "C2 C20 C27 C30 C31 C32 C33 C34 C35 C36 skip floor (the fast path is exercised)", f"{skips} skip pairs")
     print(f"differential: {len(corpus)} payloads x {len(REFERENCE)} hooks = {len(jobs)} pairs, "
@@ -172,7 +173,7 @@ def runtime_differential(s):
             for tag, gated, reached, want in res[1:]:
                 key = (tag, own, want)
                 counts[key] = counts.get(key, 0) + 1
-                claim = "C2 C21 C22" if own else "C18 C19 C21 C22"
+                claim = "C2 C21 C22 C143" if own else "C18 C19 C21 C22 C144"
                 s.check(direct == gated, f"{claim} runtime differential ({tag}) {name} x {entry}",
                         f"direct={direct!r:.200}\n     hookc={gated!r:.200}")
                 s.check(reached == (want == "run"), f"C4 C5 C6 C7 C8 C9 C10 C11 C12 C13 C14 C17 C18 C19 C20 C27 C33 C34 C35 C36 runtime sentinel ({tag}) {name} x {entry}",
@@ -180,7 +181,7 @@ def runtime_differential(s):
     for rt in sorted({r for _, r, _ in fixture}):
         skips = sum(1 for n, r, raw in fixture if r == rt for e in entries
                     if e.endswith(rt) and oracle.decide(raw, entries[e]) == "skip")
-        s.check(skips >= 20, f"C2 C36 {rt}: the fast path is exercised", f"{skips} skip pairs")
+        s.check(skips >= 20, f"C2 C36 C143 {rt}: the fast path is exercised", f"{skips} skip pairs")
     print(f"runtimes: {len(fixture)} payloads x {len(entries)} hooks x 2 configs = {2 * len(jobs)} gated runs, "
           + ", ".join(f"{t}/{'own' if o else 'cross'}/{w} {n}" for (t, o, w), n in sorted(counts.items())))
 
@@ -197,7 +198,7 @@ def digest_line(raw):
 
 
 def fail_open(s):
-    """T2 (C28 C29 C30 C31 C32 C33 C36 C40, C23, C30 to C18 C27 C33, C22 C40): every doubt runs the real hook with byte-identical stdin."""
+    """T2 (C130): every doubt runs the real hook with byte-identical stdin."""
     cfg = write(os.path.join(s.tmp, "fo", "hookc.toml"),
                 '[digest]\nfield = "command"\ncontains = ["NEVER-MATCHES"]\n')
     benign = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": "ls"}})
@@ -237,7 +238,7 @@ def fail_open(s):
         code, out, err = s.run([s.hookc, "-c", cfg_path, "digest", "--"] + hook_cmd("digest"), raw, env=env)
         ran = os.path.exists(sent)
         if expect_run:
-            s.check(ran and out == digest_line(raw) and code == 0 and err == b"", f"C28 C29 C30 C31 C32 C33 C36 C40 fail-open {label}",
+            s.check(ran and out == digest_line(raw) and code == 0 and err == b"", f"C28 C29 C30 C31 C32 C33 C36 C40 C130 fail-open {label}",
                     f"ran={ran} code={code} out={out[:90]!r} err={err[:200]!r}")
         else:
             s.check(not ran and (code, out, err) == (0, b"", b""), f"C28 C29 C30 C31 C32 C33 C36 C40 control {label}",
@@ -272,7 +273,10 @@ def fail_open(s):
     code, out, err = s.run([s.hookc, "name", "--"])
     s.check(code == 1 and b"usage" in err, "C39 nothing after -- exits 1 with usage")
     code, out, err = s.run([s.hookc, "-c", cfg, "digest", "--", "/nonexistent/hook-binary"], b"{}")
-    s.check(code == 127 and b"hookc:" in err, "C41 exec failure exits 127", f"{code} {err!r}")
+    s.check(code == 127 and b"hookc:" in err, "C41 exec failure exits 127 when the command is not found", f"{code} {err!r}")
+    plain = write(os.path.join(s.tmp, "fo", "not-executable"), "#!/bin/sh\n")
+    code, out, err = s.run([s.hookc, "-c", cfg, "digest", "--", plain], b"{}")
+    s.check(code == 126 and b"hookc:" in err and out == b"", "C41 exec failure exits 126 when it cannot run", f"{code} {err!r}")
 
 
 def config_paths(s):
@@ -369,7 +373,7 @@ def config_strictness(s):
     for label, text in ok.items():
         path = write(os.path.join(s.tmp, "cs", label + ".toml"), text)
         code, out, err = s.run([s.hookc, "check", "-c", path])
-        s.check(code == 0 and b"ok" in out, f"C26 C29 C52 check accepts {label}", err.decode(errors="replace"))
+        s.check(code == 0 and b"ok" in out, f"C26 C29 C52 C174 check accepts {label}", err.decode(errors="replace"))
     for label, text in bad.items():
         path = write(os.path.join(s.tmp, "cs", label + ".toml"), text)
         code, out, err = s.run([s.hookc, "check", "-c", path])
@@ -507,8 +511,6 @@ def init_runtimes(s):
         write(path, doc if isinstance(doc, str) else json.dumps(doc))
     before = {p: open(p, "rb").read() for p in files}
     env = dict(s.env, HOME=home)
-    env.pop("CODEX_HOME", None)
-    env.pop("CLAUDE_CONFIG_DIR", None)
     cfg = os.path.join(s.tmp, "initrt", "all.toml")
     code, out, err = s.run([s.hookc, "init", "-c", cfg], env=env, cwd=proj)
     entries = oracle.load_entries(cfg) if code == 0 else {}
@@ -557,8 +559,24 @@ def bench(s, latency):
     s.check(m is not None, "bench prints p50 and p95 rows", text)
     if m and latency:
         p50 = float(m.group(3))
-        s.check(p50 < 10.0, "T5 hookc p50 for a no-match Bash call < 10 ms", f"p50 {p50} ms")
+        s.check(p50 < 10.0, "C133 hookc p50 for a no-match Bash call < 10 ms", f"p50 {p50} ms")
         print(f"latency: guard_rm direct p50 {m.group(1)} ms, through hookc p50 {m.group(3)} ms")
+    if latency:
+        # The same bound on every runtime's no-match shell payload: a row costs one parse and its path lookups.
+        entries = oracle.load_entries(RT_CONFIG)
+        shell = {"claude-code": ("hook_event_name", "PreToolUse", "tool_name", "Bash", "tool_input", "command"),
+                 "codex": ("hook_event_name", "PreToolUse", "tool_name", "Bash", "tool_input", "command"),
+                 "gemini-cli": ("hook_event_name", "BeforeTool", "tool_name", "run_shell_command", "tool_input", "command"),
+                 "cursor": ("hook_event_name", "preToolUse", "tool_name", "Shell", "tool_input", "command"),
+                 "antigravity": ("hookEventName", "PreToolUse", "toolCall", None, "args", "CommandLine")}
+        for rt, (ek, ev, tk, tool, ik, ck) in shell.items():
+            call = {ik: {ck: "ls -la"}}
+            doc = {ek: ev, **({tk: tool} if tool else {tk: dict(name="run_command", **call)}), **({} if not tool else call)}
+            raw = json.dumps(dict(doc, cwd="/a")).encode()
+            assert oracle.decide(raw, entries[f"cmd-{rt}"]) == "skip", rt
+            argv = [s.hookc, "-c", RT_CONFIG, f"cmd-{rt}", "--", "false"]
+            p50 = layers._p50(argv, raw, 40)
+            s.check(p50 < 10.0, f"C133 C183 {rt}: hookc p50 for a no-match shell call < 10 ms", f"p50 {p50:.2f} ms")
     # C55 -n, C59 --payload, C43 C53 C54 C55 the project settings file is read: the Read hook runs 1 warm-up + n per sample.
     if os.path.exists(counter):
         os.unlink(counter)

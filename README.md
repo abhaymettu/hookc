@@ -8,7 +8,7 @@ Native tools for the path between a coding agent and its model. One C99 binary, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/flow-dark.svg">
-  <img alt="The agent runtime sends the hook event to hookc. No trigger matched: exit 0 in about 3 ms. Trigger matched, or anything hookc is unsure of: exec your hook with the same stdin bytes." src="docs/flow-light.svg" width="100%">
+  <img alt="The agent runtime sends the hook event to hookc. No trigger matched: exit 0 in under 2 ms. Trigger matched, or anything hookc is unsure of: exec your hook with the same stdin bytes." src="docs/flow-light.svg" width="100%">
 </picture>
 
 ## Measured
@@ -198,10 +198,11 @@ hookc is correct for a hook that gives one fixed reply (exit 0, stdout equal to 
 `make test` runs 3,454 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
 
 - Gate: 291 payloads through four reference hooks, directly and through hookc; exit code, stdout and stderr byte-identical on all 1,164 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order.
+- Runtimes: 279 golden payloads, each in one runtime's documented shape, through 15 reference hooks that read those shapes, with each entry's `runtime` set and with it detected: 8,370 gated runs, byte-identical to the hook run directly, sentinel checked against the model. Its first run caught a fixture entry whose `tools` left out a tool its hook acts on.
 - Compactor and audit: byte-identical output to independent Python models written from `DESIGN.md`, on every generated log, adversarial case and mode, and every trace under five pricings.
 - Every planted failure line survives, and every recall run removes lines, so recall on untouched output cannot pass.
 
-`make asan` repeats the suite under ASan and UBSan. `make mutate` applies 44 mutants to the C source and requires every one to fail the suite.
+`make asan` repeats the suite under ASan and UBSan. `make mutate` applies 61 mutants to the C source and requires every one to fail the suite.
 
 ## Limits
 

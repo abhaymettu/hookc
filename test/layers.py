@@ -93,7 +93,7 @@ def compact_suite(s, latency):
             same += s.check(code == 0 and out == ref and err == b"",
                             f"C70 C71 C72 C73 C74 C75 C76 C77 C78 C87 C80 C81 C82 C83 C84 C85 C86 C79 C88 compact differential {name} --mode {mode}",
                             f"exit {code}, {len(out)} bytes vs oracle {len(ref)}")
-    s.check(total >= 300 and same == total, f"C70 C71 C72 C73 C74 C75 C76 C77 C78 C79 C80 C81 C82 C83 C84 C85 C86 C87 C88 differential covered {same}/{total} input-mode pairs")
+    s.check(total >= 300 and same == total, f"C70 C71 C72 C73 C74 C75 C76 C77 C78 C79 C80 C81 C82 C83 C84 C85 C86 C87 C88 C135 C171 C177 differential covered {same}/{total} input-mode pairs")
     # C60 C88, C60 C88: planted failure lines survive verbatim, and every run removes something.
     cases = [(f"family-{n}", d, p, m) for n, (d, p, m) in fams.items()] + [("1mib", big, big_planted, "auto")]
     cases += [(f"buried-{n}", d, p, "auto") for n, d, p in buried]
@@ -102,7 +102,7 @@ def compact_suite(s, latency):
             out = run(m, data)[1]
             lines = set(out.split(b"\n"))
             missing = [p for p in planted if p not in lines]
-            s.check(not missing, f"C60 C88 recall {name} --mode {m}: {len(planted) - len(missing)}/{len(planted)}",
+            s.check(not missing, f"C60 C88 C136 recall {name} --mode {m}: {len(planted) - len(missing)}/{len(planted)}",
                     repr(missing[:2]))
             s.check(out.count(b"\n") < data.count(b"\n") and b"collapsed" in out,
                     f"C60 C88 vacuous-truth guard: {name} --mode {m} removed lines")
@@ -121,7 +121,7 @@ def compact_suite(s, latency):
         for name, data in [(n, d) for n, (d, _, _) in fams.items()] + [("1mib", big)]:
             p50 = _p50([s.hookc, "compact"], data, 30)
             limit = 15.0 if name == "1mib" else 5.0
-            s.check(p50 < limit, f"T14 compact p50 {name} {p50:.2f} ms < {limit:g} ms")
+            s.check(p50 < limit, f"C142 compact p50 {name} {p50:.2f} ms < {limit:g} ms")
 
 
 def _compile_cmd(line):
@@ -140,10 +140,10 @@ def _compact_fail_open(s, run, fams):
                         ("overlong UTF-8", b"ok\n" * 50 + b"\xc0\xaf\n"), ("NUL byte", b"ok\n" * 50 + b"\x00\n"),
                         ("lone surrogate bytes", b"ok\n" * 50 + b"\xed\xa0\x80\n")):
         code, out, _ = run("auto", data)
-        s.check(code == 0 and out == data, f"C61 filter passes {label} through byte for byte",
+        s.check(code == 0 and out == data, f"C61 C137 filter passes {label} through byte for byte",
                 f"exit {code}, {len(out)} of {len(data)} bytes")
     code, out, err = s.run([s.hookc, "compact", "--mode", "nope"], b"ok\n" * 50)
-    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C69 a bad mode copies stdin and exits 2")
+    s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C69 C176 a bad mode copies stdin and exits 2")
     code, out, err = s.run([s.hookc, "compact", "--bogus"], b"ok\n" * 50)
     s.check(code == 2 and out == b"ok\n" * 50 and b"usage" in err, "C69 an unknown argument copies stdin and exits 2")
     code, out, err = s.run([s.hookc, "compact", "--bogus", "--hook"], b"{}")
@@ -207,7 +207,7 @@ def _compact_hook(s):
     s.check(reply["hookEventName"] == "PostToolUse" and list(r) == list(good) and r["isImage"] is False and
             b'"n":1.50e2' in out and len(r["stdout"]) < len(log) // 10,
             "C65 C66 C67 C61 C63 C64 C68 C120 the reply keeps every tool_response member in order, numbers as written", out[:200].decode())
-    s.check(same == len(cases), f"C61 C63 C64 C65 C66 C67 C68 C120 hook fail-open cases agree with the model ({same}/{len(cases)})")
+    s.check(same == len(cases), f"C61 C63 C64 C65 C66 C67 C68 C120 C137 hook fail-open cases agree with the model ({same}/{len(cases)})")
 
 
 def _p50(argv, data, n):
@@ -307,17 +307,17 @@ def audit_suite(s, latency):
             want_code, want = audit_oracle.audit(data, preset or "anthropic", r, w)
             got = json.loads(out) if code != 2 else None
             total += 1
-            agree += s.check(code == want_code and _same(got, want), f"C89 C90 C91 C104 C105 C106 C107 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C108 C109 C110 C111 C113 C114 C116 C117 C118 audit differential {name} {args[1:]}",
+            agree += s.check(code == want_code and _same(got, want), f"C89 C90 C91 C104 C105 C106 C107 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C108 C109 C110 C111 C113 C114 C116 C117 C118 C138 C171 C178 C180 C182 audit differential {name} {args[1:]}",
                              f"exit {code} vs {want_code}\n     C: {json.dumps(got)[:300]}\n     O: {json.dumps(want)[:300]}")
-    s.check(agree == total and total >= 100, f"C89 C90 C91 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C104 C105 C106 C107 C108 C109 C110 C111 C113 C114 C116 C117 C118 audit differential agreed on {agree}/{total} runs")
+    s.check(agree == total and total >= 100, f"C89 C90 C91 C93 C94 C95 C96 C97 C98 C99 C100 C101 C102 C104 C105 C106 C107 C108 C109 C110 C111 C113 C114 C116 C117 C118 C138 C171 C178 C180 C182 audit differential agreed on {agree}/{total} runs")
     _audit_controls(s, audit_bytes, run)
     if latency:
         for name, data in gen.instruction_files().items():
             p50 = _p50([s.hookc, "prefix-audit", "--check", "-"], data, 20)
-            s.check(p50 < 5.0, f"T14 prefix-audit --check p50 {name} {p50:.2f} ms < 5 ms")
+            s.check(p50 < 5.0, f"C142 prefix-audit --check p50 {name} {p50:.2f} ms < 5 ms")
         for name, data in gen.traces().items():
             p50, mib = _p50([s.hookc, "prefix-audit", "-"], data, 30), len(data) / (1 << 20)
-            s.check(p50 / mib < 25.0, f"T14 prefix-audit p50 {name} {p50 / mib:.2f} ms per MiB < 25")
+            s.check(p50 / mib < 25.0, f"C142 prefix-audit p50 {name} {p50 / mib:.2f} ms per MiB < 25")
 
 
 def _same(a, b):
@@ -348,7 +348,7 @@ def _audit_controls(s, audit_bytes, run):
         s.check(r["cost_multiplier"] > 1.5 and r["reuse"] < 0.8, f"C111 C117 {name} costs more than the stable trace",
                 f"{r['cost_multiplier']} {r['reuse']}")
         c_stable = audit_bytes(tr["stable"], "--json")[0]
-        s.check(audit_bytes(tr[name], "--json")[0] == 1 and c_stable == 0, f"C103 C118 {name} exits 1, stable exits 0")
+        s.check(audit_bytes(tr[name], "--json")[0] == 1 and c_stable == 0, f"C103 C118 C139 {name} exits 1, stable exits 0")
     r = rep(TRACES["model-change"])
     s.check(r["invalidations"][0]["offset"] == 0 and r["invalidations"][0]["cause"] == "model-change",
             "C107 C108 C109 a model change resets the prefix to 0")
@@ -375,7 +375,7 @@ def _audit_controls(s, audit_bytes, run):
     code, out, err = run("/nonexistent/CLAUDE.md")
     s.check(code == 2 and out == b"" and err, "C103 C118 an unreadable file exits 2, never a clean report")
     code, out, err = run("/nonexistent/CLAUDE.md", "--check")
-    s.check(code == 0 and out == b"", "C119 --check exits 0 on an unreadable file")
+    s.check(code == 0 and out == b"", "C119 C139 --check exits 0 on an unreadable file")
     files = gen.instruction_files()
     code, out, err = audit_bytes(files["timestamp"], "--check")
     s.check(code == 1 and out == b"" and b"volatile span" in err, "C119 --check: findings on stderr, exit 1", err)
@@ -393,9 +393,9 @@ def _audit_controls(s, audit_bytes, run):
         s.check(r["findings"] and r["findings"][0]["kind"] == kind and r["findings"][0]["line"] == want,
                 f"C94 C95 C96 C97 C98 C99 C93 C100 C101 an injected {kind} is found on line {want}", json.dumps(r["findings"][:1]))
     code, out, _ = audit_bytes(files["uuid"])
-    s.check(code == 1 and b"3:" in out and b"uuid" in out, "C115 C116 C117 text report names line, kind and text")
+    s.check(code == 1 and b"3:" in out and b"uuid" in out, "C115 C116 C117 C165 text report names line, kind and text")
     code, out, _ = audit_bytes(gen.traces()["tool-reorder"])
-    s.check(code == 1 and b"tool-reorder" in out and b"cost" in out, "C115 C116 C117 trace text report")
+    s.check(code == 1 and b"tool-reorder" in out and b"cost" in out, "C115 C116 C117 C166 trace text report")
     _, js, _ = audit_bytes(gen.traces()["tool-reorder"], "--json")
     unc = json.loads(js)["uncached_bytes"]
     s.check(f"uncached {unc} bytes (~{unc // 4} tokens)".encode() in out,
@@ -412,7 +412,7 @@ def _audit_controls(s, audit_bytes, run):
 
 
 def compat_suite(s, write):
-    """C3, C3: an entry named like a subcommand still gates, because a run-mode line holds `--`."""
+    """C3 C140: an entry named like a subcommand still gates, because a run-mode line holds `--`."""
     cfg = os.path.join(s.tmp, "compat.toml")
     write(cfg, '[compact]\nfield = "command"\ncontains = ["rm "]\n[prefix-audit]\nfield = "command"\n'
                'contains = ["rm "]\n')

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (T4, T13)."""
+"""Mutation testing: each mutant is one exact edit to src/; the test suite must fail on every one of them (T4, T13, T17: claims C132 C141 C145 C172)."""
 import os
 import shutil
 import subprocess
