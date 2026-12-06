@@ -3,7 +3,8 @@ CFLAGS  ?= -O2
 WARN    := -std=c99 -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -Wshadow -Wformat=2
 PREFIX  ?= /usr/local
 PYTHON  ?= python3
-SAN     := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+# Pattern-filled locals turn an uninitialized read into a deterministic wrong value the suite catches.
+SAN     := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all -ftrivial-auto-var-init=pattern
 
 COMMON  := src/json.c src/config.c src/settings.c src/runtime.c
 HDRS    := $(wildcard src/*.h)

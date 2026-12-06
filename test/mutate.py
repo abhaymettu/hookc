@@ -12,9 +12,9 @@ FLAGS = ["-O2", "-std=c99", "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200809L", "-
 # (area, file, original, mutated)
 MUTANTS = [
     ("trigger", "hookc.c", "if (strstr(s, e->contains.v[i])) return 1;", "if (0 && strstr(s, e->contains.v[i])) return 1;"),
-    ("trigger", "hookc.c", "int hit = regexec(&re, s, 0, NULL, 0) == 0;", "int hit = regexec(&re, s, 0, NULL, 0) != 0;"),
-    ("trigger", "hookc.c", "if (regcomp(&re, e->regex.v[i], REG_EXTENDED | REG_NOSUB) != 0) return 1;",
-     "if (regcomp(&re, e->regex.v[i], REG_NOSUB) != 0) return 1;"),
+    ("trigger", "hookc.c", "if (rc != REG_NOMATCH || err != 0) return 1;", "if (rc == REG_NOMATCH || err != 0) return 1;"),
+    ("trigger", "config.c", "{REG_EXTENDED | REG_NOSUB, REG_EXTENDED | REG_NOSUB | REG_NEWLINE}",
+     "{REG_NOSUB, REG_NOSUB | REG_NEWLINE}"),
     ("trigger", "hookc.c", "listed |= jstr_is(tool, e->tools.v[i]);", "listed = 1;"),
     ("trigger", "hookc.c", "if (e->event && kind_parse(e->event) != row->kind && strcmp(e->event, row->event) != 0) goto out;", ""),
     ("event", "hookc.c", "if (e->event && kind_parse(e->event) != row->kind && strcmp(e->event, row->event) != 0) goto out;",
@@ -101,6 +101,13 @@ MUTANTS = [
      "strcmp(prev.model, cur.model) != 0"),
     ("settings", "settings.c", 'if (len > MAX_SETTINGS) fprintf(stderr, "hookc: %s is over 4 MiB, skipped\\n", label);', ""),
     ("bench", "bench.c", "if (np == MAX_PAYLOADS) {", "if (0) {"),
+    # Audit 2026-12-05 (C193 to C196): each mutant restores one fixed defect.
+    ("fail-open", "hookc.c", "if (rc != REG_NOMATCH || err != 0) return 1;", "if (rc == 0) return 1;"),
+    ("trigger", "config.c", "REG_EXTENDED | REG_NOSUB | REG_NEWLINE}", "REG_EXTENDED | REG_NOSUB}"),
+    ("fail-open", "config.c", "if (e->has_tools && e->tools.n == 0) return", "if (0) return"),
+    ("init", "hookc.c", "fputc(*p < 0x20 || *p == 0x7f ? ' ' : *p, f);", "fputc(*p, f);"),
+    ("fail-open", "hookc.c", "if (sigemptyset(&dfl.sa_mask) != 0 || sigaction(SIGCHLD, &dfl, &caller) != 0) {",
+     "if (sigemptyset(&dfl.sa_mask) != 0 || sigaction(SIGCHLD, NULL, &caller) != 0) {"),
 ]
 
 

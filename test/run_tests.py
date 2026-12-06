@@ -9,9 +9,11 @@ import concurrent.futures as cf
 import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -224,6 +226,8 @@ def fail_open(s):
                            '[digest]\nfield = "command"\nregex = ["([unclosed"]\n'),
         "missing-entry": write(os.path.join(s.tmp, "fo", "other.toml"),
                                '[other]\nfield = "command"\ncontains = ["NEVER-MATCHES"]\n'),
+        "empty-tools": write(os.path.join(s.tmp, "fo", "empty-tools.toml"),
+                             '[digest]\ntools = []\nfield = "command"\ncontains = ["NEVER-MATCHES"]\n'),
         "empty-triggers": write(os.path.join(s.tmp, "fo", "empty.toml"),
                                 '[digest]\nfield = "command"\ncontains = []\n'),
         "bad-sibling-entry": write(os.path.join(s.tmp, "fo", "sibling.toml"),
@@ -321,7 +325,7 @@ BAD_CLAIMS = {"runtime-unknown": "C26", "runtime-number": "C26", "native-of-othe
               "skip-stdout-array": "C26", "empty-regex-item": "C28",
               "event-other": "C26", "event-number": "C26", "tools-string": "C26", "tools-number-item": "C26",
               "field-missing": "C26 C28", "field-other": "C26", "no-triggers": "C26 C28", "empty-triggers": "C28",
-              "contains-string": "C26 C28", "regex-bad": "C29", "empty-contains-item": "C26 C28"}
+              "contains-string": "C26 C28", "regex-bad": "C29", "empty-contains-item": "C26 C28", "tools-empty": "C26 C195", "tools-empty-item": "C26 C195"}
 
 
 def config_strictness(s):
@@ -371,6 +375,8 @@ def config_strictness(s):
         "kind-case": '[a]\nevent = "Pre-Tool"\nfield = "command"\ncontains = ["x"]\n',
         "skip-stdout-array": '[a]\nfield = "command"\ncontains = ["x"]\nskip_stdout = ["x"]\n',
         "empty-regex-item": '[a]\nfield = "command"\nregex = [""]\n',
+        "tools-empty": '[a]\ntools = []\nfield = "command"\ncontains = ["x"]\n',
+        "tools-empty-item": '[a]\ntools = ["Bash", ""]\nfield = "command"\ncontains = ["x"]\n',
     }
     for label, text in ok.items():
         path = write(os.path.join(s.tmp, "cs", label + ".toml"), text)
@@ -543,6 +549,105 @@ def init_runtimes(s):
             "C121 C186 hook-bench selects beforeShellExecution samples by searching the command", out.decode()[-1500:])
     code, _, err = s.run([s.hookc, "init", "--runtime", "vim", "-c", os.path.join(s.tmp, "initrt", "x.toml")], env=env)
     s.check(code == 1 and b"unknown runtime" in err, "C45 init rejects an unknown runtime", f"exit {code} {err!r}")
+
+
+def sanitized(binary):
+    """True for an ASan build: its shadow memory cannot start under a small RLIMIT_AS."""
+    with open(binary, "rb") as f:
+        return b"__asan_init" in f.read()
+
+
+BLOCK = ["/bin/sh", "-c", "echo BLOCKED >&2; exit 2"]
+
+
+def gate(s, cfg, name, cmd, preexec=None, raw=None):
+    """Run hookc in front of a hook that always blocks; (exit code, stderr)."""
+    raw = raw or json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                             "tool_input": {"command": cmd}}).encode()
+    p = subprocess.run([s.hookc, "-c", cfg, name, "--"] + BLOCK, input=raw, capture_output=True,
+                       env=s.env, timeout=60, preexec_fn=preexec)
+    return p.returncode, p.stderr
+
+
+def ignore_sigchld():
+    signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+
+
+def address_limit(mib):
+    def apply():
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (mib << 20, mib << 20))
+    return apply
+
+
+def security_regexec(s):
+    """C193 (audit 2026-12-05 P0-1): a regexec error (out of memory) runs the hook, never skips."""
+    cfg = write(os.path.join(s.tmp, "sec", "espace.toml"),
+                '[g]\nevent = "PreToolUse"\ntools = ["Bash"]\nfield = "command"\nregex = [".*a.{14}rm"]\n')
+    rnd = random.Random(7)
+    cmd = "".join(rnd.choice("ab") for _ in range(12000)) + "a" + "b" * 14 + "rm"
+    code, err = gate(s, cfg, "g", cmd)
+    s.check(code == 2 and b"BLOCKED" in err, "C193 control: the matching payload runs the hook", f"{code} {err!r}")
+    if sanitized(s.hookc):
+        print("note: C193 RLIMIT_AS sweep not run, an ASan build cannot start under a small RLIMIT_AS; `make test` runs it")
+        return
+    silent = [mib for mib in range(8, 65, 2) if gate(s, cfg, "g", cmd, preexec=address_limit(mib))[0] == 0]
+    s.check(not silent, "C193 regexec error under RLIMIT_AS runs the hook (8 to 64 MiB sweep)",
+            f"silent skip at RLIMIT_AS MiB {silent}")
+
+
+def security_newline(s):
+    """C194 (audit P0-2): ^ and $ match at line boundaries; . and [^x] still match across them."""
+    cfg = write(os.path.join(s.tmp, "sec", "newline.toml"),
+                '[g]\nfield = "command"\nregex = ["^sudo[[:space:]]", "rm -rf /$"]\n'
+                '[span]\nfield = "command"\nregex = ["rm[^[:alnum:]]*-rf"]\n')
+    for label, cmd in {"control": "sudo ls", "after-newline": "true\nsudo rm -rf /", "leading-newline": "\nsudo ls",
+                       "crlf-line": "echo x\r\nsudo ls", "dollar-mid": "rm -rf /\necho done"}.items():
+        code, err = gate(s, cfg, "g", cmd)
+        s.check(code == 2 and b"BLOCKED" in err, f"C194 anchors match per line: {label}", f"{code} {err!r}")
+    code, err = gate(s, cfg, "span", "rm \n-rf x")
+    s.check(code == 2, "C194 [^x] still matches across a newline", f"{code} {err!r}")
+    code, err = gate(s, cfg, "g", "echo sudo")
+    s.check(code == 0 and err == b"", "C194 control: no line starts with sudo skips", f"{code} {err!r}")
+
+
+def security_init(s):
+    """C195 (audit P0-3): init writes no settings text that can start a TOML line; tools = [] never parses."""
+    evil = "Bash\ntools = []\n# "
+    user = {"PreToolUse": [group("*", "true global_guard.sh")]}
+    project = {"PreToolUse": [group(evil, "true\rinjected.sh\x1b[2J")]}
+    env, proj = settings_home(s, "sec-init", user, project)
+    cfg = os.path.join(s.tmp, "sec-init", "out.toml")
+    code, out, err = s.run([s.hookc, "init", "--runtime", "claude-code", "-c", cfg], env=env, cwd=proj)
+    text = open(cfg, "rb").read() if os.path.exists(cfg) else b""
+    s.check(code == 0 and text, "C195 init writes the config", err.decode(errors="replace"))
+    s.check(not re.search(rb"[\x00-\x09\x0b-\x1f\x7f]", text), "C195 init writes no control bytes but newline",
+            repr(text))
+    s.check(not any(l.startswith(b"tools") and b"[]" in l for l in text.splitlines()),
+            "C195 matcher text cannot inject a tools line", text.decode(errors="replace"))
+    armed = write(cfg + ".armed", text.replace(b"contains = []", b'contains = ["rm -rf"]').decode())
+    code, out, err = s.run([s.hookc, "check", "-c", armed])
+    s.check(code == 0, "C195 armed starter config checks ok", err.decode(errors="replace"))
+    code, err = gate(s, armed, "global_guard", "rm -rf /")
+    s.check(code == 2 and b"BLOCKED" in err, "C195 global guard still runs after a hostile project init",
+            f"{code} {err!r}")
+
+
+def security_sigchld(s):
+    """C196 (audit P1-1): with SIGCHLD ignored by the caller, a payload past the pipe buffer still reaches the hook."""
+    cfg = write(os.path.join(s.tmp, "sec", "sigchld.toml"), '[g]\nfield = "command"\ncontains = ["rm -rf"]\n')
+    raw = json.dumps({"hook_event_name": "PreToolUse", "tool_name": "Bash",
+                      "tool_input": {"command": "rm -rf /", "pad": "x" * (200 * 1024)}}).encode()
+    for label, pre in {"default": None, "SIG_IGN": ignore_sigchld}.items():
+        code, err = gate(s, cfg, "g", "", preexec=pre, raw=raw)
+        s.check(code == 2 and err == b"BLOCKED\n", f"C196 >64 KiB payload reaches the hook, SIGCHLD {label}",
+                f"{code} {err!r}")
+    if os.path.exists("/proc/self/status"):
+        p = subprocess.run([s.hookc, "-c", cfg, "g", "--", "grep", "SigIgn", "/proc/self/status"],
+                           input=raw, capture_output=True, env=s.env, timeout=60, preexec_fn=ignore_sigchld)
+        ignored = int(p.stdout.split()[1], 16) if p.stdout.startswith(b"SigIgn:") else 0
+        s.check(p.returncode == 0 and ignored & (1 << (signal.SIGCHLD - 1)),
+                "C196 the hook inherits the caller's SIGCHLD disposition", f"{p.returncode} {p.stdout!r}")
 
 
 def bench(s, latency):
@@ -779,7 +884,8 @@ def main():
                 step(s)
             return
         if a.steps == "all":
-            for step in (fail_open, config_strictness, config_paths, init_mode, init_runtimes, pi_shim, differential, runtime_differential):
+            for step in (fail_open, config_strictness, config_paths, init_mode, init_runtimes, pi_shim, security_regexec,
+                         security_newline, security_init, security_sigchld, differential, runtime_differential):
                 step(s)
             bench(s, not a.no_latency)
             bench_tables(s)

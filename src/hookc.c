@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <regex.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,13 +37,18 @@ static int jstr_is(const jnode *n, const char *s) {
 static int triggers_match(const entry *e, const char *s) {
     for (size_t i = 0; i < e->contains.n; i++)
         if (strstr(s, e->contains.v[i])) return 1;
-    for (size_t i = 0; i < e->regex.n; i++) {
-        regex_t re;
-        if (regcomp(&re, e->regex.v[i], REG_EXTENDED | REG_NOSUB) != 0) return 1;
-        int hit = regexec(&re, s, 0, NULL, 0) == 0;
-        regfree(&re);
-        if (hit) return 1;
-    }
+    /* Only a clean REG_NOMATCH skips. A compile error or a regexec error runs: REG_ESPACE where libc reports it, and
+       any errno set during the call, since glibc's regexec returns REG_NOMATCH when an allocation fails. */
+    for (size_t i = 0; i < e->regex.n; i++)
+        for (int d = 0; d < REGEX_DIALECTS; d++) {
+            regex_t re;
+            if (regcomp(&re, e->regex.v[i], regex_dialect[d]) != 0) return 1;
+            errno = 0;
+            int rc = regexec(&re, s, 0, NULL, 0);
+            int err = errno;
+            regfree(&re);
+            if (rc != REG_NOMATCH || err != 0) return 1;
+        }
     return 0;
 }
 
@@ -110,6 +116,7 @@ static int decide(const char *buf, size_t len, int oversized, const char *cfg_pa
 static int exec_hook(char **cmd, const char *buf, size_t len, int more) {
     if (len > 0 || more) {
         int pfd[2];
+        struct sigaction dfl = {.sa_handler = SIG_DFL}, caller;
         if (pipe(pfd) != 0) {
             perror("hookc: pipe");
             return 1;
@@ -123,11 +130,18 @@ static int exec_hook(char **cmd, const char *buf, size_t len, int more) {
             }
         }
         if (off < len || more) {
-            /* A double fork: the writer is reparented away from the hook, which never sees an extra child. */
+            /* A double fork: the writer is reparented away from the hook, which never sees an extra child. SIGCHLD is
+               SIG_DFL across it, so an inherited SIG_IGN cannot auto-reap mid before waitpid reads its status; the
+               hook gets the caller's disposition back before exec. */
+            if (sigemptyset(&dfl.sa_mask) != 0 || sigaction(SIGCHLD, &dfl, &caller) != 0) {
+                perror("hookc: sigaction");
+                return close(pfd[0]), close(pfd[1]), 1;
+            }
             pid_t mid = fork();
             if (mid < 0) {
                 perror("hookc: fork");
-                return 1;
+                sigaction(SIGCHLD, &caller, NULL);
+                return close(pfd[0]), close(pfd[1]), 1;
             }
             if (mid == 0) {
                 pid_t writer = fork();
@@ -144,17 +158,21 @@ static int exec_hook(char **cmd, const char *buf, size_t len, int more) {
                 }
                 _exit(0);
             }
-            int st;
-            while (waitpid(mid, &st, 0) < 0 && errno == EINTR) {
+            int st = 0;
+            pid_t got;
+            while ((got = waitpid(mid, &st, 0)) < 0 && errno == EINTR) {
             }
-            if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-                fputs("hookc: fork failed\n", stderr);
-                return 1;
+            int restored = sigaction(SIGCHLD, &caller, NULL) == 0;
+            if (got != mid || !WIFEXITED(st) || WEXITSTATUS(st) != 0 || !restored) {
+                fputs(got != mid ? "hookc: waitpid failed\n" : !restored ? "hookc: sigaction failed\n" : "hookc: fork failed\n",
+                      stderr);
+                return close(pfd[0]), close(pfd[1]), 1;
             }
         }
         close(pfd[1]);
         if (dup2(pfd[0], STDIN_FILENO) < 0) {
             perror("hookc: dup2");
+            close(pfd[0]);
             return 1;
         }
         close(pfd[0]);
@@ -313,6 +331,12 @@ static const char *starter_field(const hook *h) {
     return "file_path";
 }
 
+/* Settings text goes into a TOML comment, so every control byte (newline included) becomes a space: no settings
+   value, from a trusted or an untrusted settings file, can start a line of its own in the written config. */
+static void put_comment_text(FILE *f, const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++) fputc(*p < 0x20 || *p == 0x7f ? ' ' : *p, f);
+}
+
 static int init_mode(int argc, char **argv) {
     char buf[PATH_MAX], self[PATH_MAX];
     const char *runtime = NULL;
@@ -361,9 +385,12 @@ static int init_mode(int argc, char **argv) {
         int dup = 0;
         for (hook *g = hooks; g != h; g = g->next) dup |= !strcmp(g->name, h->name);
         if (dup) continue;
-        fprintf(f, "\n# %s %s %s, from %s:\n#   ", h->runtime, h->event, h->matcher[0] ? h->matcher : "(all)",
-                h->source);
-        for (const char *p = h->command; *p; p++) fputc(*p == '\n' ? ' ' : *p, f);
+        fprintf(f, "\n# %s %s ", h->runtime, h->event);
+        put_comment_text(f, h->matcher[0] ? h->matcher : "(all)");
+        fputs(", from ", f);
+        put_comment_text(f, h->source);
+        fputs(":\n#   ", f);
+        put_comment_text(f, h->command);
         fprintf(f, "\n[%s]\nruntime = \"%s\"\nevent = \"%s\"\n", h->name, h->runtime, h->event);
         if (hook_row(h)->tool && simple_matcher(h->matcher)) {
             fputs("tools = [", f);

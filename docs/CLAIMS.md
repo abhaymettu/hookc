@@ -348,7 +348,7 @@ C170 [control] The reported gate suite uses 291 payloads through four reference 
 
 C171 [control] The reported compactor and audit suites compare byte-identical output with independent Python models written from DESIGN.md on every generated log, adversarial case and mode, and every trace under five pricings. | source: README.md, Tests | wrong if: either oracle is not independent or any generated log, adversarial case, mode, trace or pricing arm is omitted.
 
-C172 [control] `make mutate` applies 64 mutants to the C source and requires every one to fail the suite. | source: README.md, Tests | wrong if: the mutant count differs or any mutant passes.
+C172 [control] `make mutate` applies 69 mutants to the C source and requires every one to fail the suite. | source: README.md, Tests | wrong if: the mutant count differs or any mutant passes.
 
 C173 [vague] The gate decides in under 2 ms whether a hook could act on an event, and every call the gate ignores exits in under 2 ms. | source: README.md, introduction and flow diagram; DESIGN.md, hookc design | wrong if: the performance claim is not directly checkable as stated because payload, hook, machine, percentile and measurement method are unspecified; the design would have to fix those conditions.
 
@@ -387,6 +387,14 @@ C190 [procedure] A named Antigravity hook with `"enabled": false` is skipped whe
 C191 [procedure] A hook config file over 4 MiB is skipped with a note on stderr. | source: DESIGN.md, Other modes | wrong if: an oversized hook config is read, aborts the other files, or is skipped without the stderr note.
 
 C192 [data] In a trace, `model` is optional; a string model is compared byte for byte, NUL included, and any non-string model value counts as absent. | source: DESIGN.md, Prefix audit: traces | wrong if: model is required, comparison normalizes text or stops at NUL, or a non-string model is rejected or treated as present.
+
+C193 [forbidden] A regex trigger whose `regexec` fails (out of memory, `REG_ESPACE`, or an errno set during the call) decides "run". | source: DESIGN.md, Config: hookc.toml | wrong if: any regexec error, including glibc's allocation failure reported as `REG_NOMATCH`, lets hookc skip the hook.
+
+C194 [procedure] A regex trigger matches when it matches the decoded field as a whole string (`REG_EXTENDED`) or line by line (`REG_EXTENDED | REG_NEWLINE`). | source: DESIGN.md, Config: hookc.toml | wrong if: `^` or `$` fails to match at a newline inside the field, or `.` or `[^x]` stops matching across a newline.
+
+C195 [forbidden] `hookc init` writes no control byte other than the line-ending newline, so no settings text can start a line of the written config; `tools = []` or an empty `tools` string makes the config invalid. | source: DESIGN.md, Other modes | wrong if: a hostile matcher, source or command injects a TOML line, or an empty `tools` list is accepted by `hookc check` or skips in run mode.
+
+C196 [procedure] Run mode reaches the hook with byte-identical stdin past the pipe buffer when the caller ignores SIGCHLD, and the hook inherits the caller's SIGCHLD disposition. | source: DESIGN.md, Exec and stdin passthrough | wrong if: an inherited `SIGCHLD = SIG_IGN` makes hookc exit without running the hook, or the hook sees a different SIGCHLD disposition than its caller set.
 
 ## Manual
 

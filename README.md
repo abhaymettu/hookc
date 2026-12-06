@@ -202,11 +202,12 @@ hookc is correct for a hook that gives one fixed reply (exit 0, stdout equal to 
 - Compactor and audit: byte-identical output to independent Python models written from `DESIGN.md`, on every generated log, adversarial case and mode, and every trace under five pricings.
 - Every planted failure line survives, and every recall run removes lines, so recall on untouched output cannot pass.
 
-`make asan` repeats the suite under ASan and UBSan. `make mutate` applies 64 mutants to the C source and requires every one to fail the suite.
+`make asan` repeats the suite under ASan and UBSan. `make mutate` applies 69 mutants to the C source and requires every one to fail the suite.
 
 ## Limits
 
 - Triggers are substrings and POSIX extended regexes, matched as bytes. `\b` and `\s` are not portable; use `[[:space:]]`.
+  `^` and `$` match at each line as well as the ends, so `^sudo` catches `true\nsudo ...`.
 - Gated events: the rows in the Runtimes table. Others always run the hook.
 - The audit counts bytes, not tokens; both ratios are independent of the conversion. Real caches also need a minimum prefix length and reuse in blocks, so its reuse is an upper bound.
 - macOS and Linux. No Windows.

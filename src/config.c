@@ -248,6 +248,8 @@ static int set_key(reader *r, entry *e, const char *key) {
     return read_array(r, bit == K_TOOLS ? &e->tools : bit == K_CONTAINS ? &e->contains : &e->regex);
 }
 
+const int regex_dialect[REGEX_DIALECTS] = {REG_EXTENDED | REG_NOSUB, REG_EXTENDED | REG_NOSUB | REG_NEWLINE};
+
 static int validate(entry *e, char *err, size_t errcap) {
     if (!e->field) return snprintf(err, errcap, "[%s]: field is required", e->name), -1;
     if (field_parse(e->field) < 0)
@@ -258,16 +260,22 @@ static int validate(entry *e, char *err, size_t errcap) {
     if (e->event && !kind_parse(e->event) && !native_event_known(e->runtime, e->event))
         return snprintf(err, errcap, "[%s]: event must be pre-tool, post-tool, prompt or a native event name%s%s",
                         e->name, e->runtime ? " of " : "", e->runtime ? e->runtime : ""), -1;
+    /* tools = [] would skip every tool call, so it is an error, never "no tools". */
+    if (e->has_tools && e->tools.n == 0) return snprintf(err, errcap, "[%s]: tools is empty", e->name), -1;
+    for (size_t i = 0; i < e->tools.n; i++)
+        if (!e->tools.v[i][0]) return snprintf(err, errcap, "[%s]: empty tools string", e->name), -1;
     if (e->contains.n == 0 && e->regex.n == 0)
         return snprintf(err, errcap, "[%s]: no triggers (contains or regex)", e->name), -1;
     for (size_t i = 0; i < e->contains.n; i++)
         if (!e->contains.v[i][0]) return snprintf(err, errcap, "[%s]: empty contains string", e->name), -1;
     for (size_t i = 0; i < e->regex.n; i++) {
         if (!e->regex.v[i][0]) return snprintf(err, errcap, "[%s]: empty regex string", e->name), -1;
-        regex_t re;
-        int rc = regcomp(&re, e->regex.v[i], REG_EXTENDED | REG_NOSUB);
-        if (rc != 0) return snprintf(err, errcap, "[%s]: regex does not compile: %s", e->name, e->regex.v[i]), -1;
-        regfree(&re);
+        for (int d = 0; d < REGEX_DIALECTS; d++) {
+            regex_t re;
+            if (regcomp(&re, e->regex.v[i], regex_dialect[d]) != 0)
+                return snprintf(err, errcap, "[%s]: regex does not compile: %s", e->name, e->regex.v[i]), -1;
+            regfree(&re);
+        }
     }
     return 0;
 }

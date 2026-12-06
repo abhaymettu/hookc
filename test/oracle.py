@@ -54,6 +54,18 @@ class Untrusted(Exception):
     pass
 
 
+def regex_hit(pattern, value):
+    """hookc matches a regex as a whole string or line by line (REG_NEWLINE), so ^ also matches after a newline."""
+    py = ERE_TO_PY[pattern]
+    return bool(re.search(py, value) or re.search(py, value, re.M))
+
+
+
+def triggered(entry, value):
+    """Step 7: any contains substring or regex trigger hits the field value."""
+    return any(s in value for s in entry.get("contains", [])) or any(regex_hit(p, value) for p in entry.get("regex", []))
+
+
 def _reject_constant(name):
     raise Untrusted(name)
 
@@ -112,40 +124,48 @@ def event_row(doc, entry):
     return hits[0] if len(sig) == 1 else None
 
 
-def decide(raw, entry):
-    if entry is None or len(raw) > MAX_STDIN:
-        return "run"
+def parse(raw):
+    """The payload as a trusted JSON object, or None for any doubt (steps 1 and 2)."""
     try:
         text = raw.decode("utf-8")
         if text.startswith("\ufeff"):
-            return "run"
+            return None
         doc = json.loads(text, object_pairs_hook=Obj, parse_constant=_reject_constant)
         _check(doc, 0)
     except (ValueError, Untrusted, RecursionError):
+        return None
+    return doc if isinstance(doc, Obj) and not doc.dups else None
+
+
+def tool_gate(doc, entry, tool_path):
+    """"run" on a doubtful tool name, "skip" for an unlisted tool, None when the tool does not decide."""
+    if not tool_path or "tools" not in entry:
+        return None
+    tool = resolve(doc, tool_path)
+    if tool is ABSENT or tool is DOUBT:
         return "run"
-    if not isinstance(doc, Obj) or doc.dups:
-        return "run"
-    row = event_row(doc, entry)
+    return None if tool in entry["tools"] else "skip"
+
+
+def decide(raw, entry):
+    doc = None if entry is None or len(raw) > MAX_STDIN else parse(raw)
+    row = None if doc is None else event_row(doc, entry)
     if row is None:
         return "run"
     _, _, native, kind, tool_path, fields = row
     if "event" in entry and entry["event"] not in (kind, native):
         return "run"
-    if tool_path and "tools" in entry:
-        tool = resolve(doc, tool_path)
-        if tool is ABSENT or tool is DOUBT:
-            return "run"
-        if tool not in entry["tools"]:
-            return "skip"
-    values = [resolve(doc, p) for p in fields.get(entry["field"], [])]
+    gated = tool_gate(doc, entry, tool_path)
+    if gated:
+        return gated
+    return field_decision(entry, [resolve(doc, p) for p in fields.get(entry["field"], [])])
+
+
+def field_decision(entry, values):
+    """Steps 6 and 7: a doubtful or absent field runs; otherwise a trigger hit runs and a miss skips."""
     if any(v is DOUBT for v in values):
         return "run"
     values = [v for v in values if v is not ABSENT]
     if not values:
         return "run"
-    for value in values:
-        if any(s in value for s in entry.get("contains", [])):
-            return "run"
-        if any(re.search(ERE_TO_PY[p], value) for p in entry.get("regex", [])):
-            return "run"
-    return "skip"
+    return "run" if any(triggered(entry, v) for v in values) else "skip"

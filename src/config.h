@@ -28,6 +28,11 @@ int config_load(const char *path, entry **out, char *err, size_t errcap);
 void config_free(entry *e);
 const entry *config_find(const entry *list, const char *name);
 
+/* A regex trigger is compiled under each of these and matches when any one does: whole-string anchors with `.` and
+   `[^x]` crossing newlines, and per-line `^` and `$`. The union never skips what either reading would match. */
+#define REGEX_DIALECTS 2
+extern const int regex_dialect[REGEX_DIALECTS];
+
 /* The default path: $HOOKC_CONFIG, else the first existing of $XDG_CONFIG_HOME/hookc/hookc.toml (or
  * $HOME/.config/hookc/hookc.toml) and $HOME/.claude/hookc.toml, else the first. 0 when no path can be formed. */
 int config_default_path(char *out, size_t cap);

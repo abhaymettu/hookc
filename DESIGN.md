@@ -89,7 +89,7 @@ runs the hook.
 [guard]                     # entry name, matched against <name>
 runtime = "claude-code"     # optional: claude-code, codex, gemini-cli, cursor, antigravity; else detected
 event = "pre-tool"          # optional: a kind (pre-tool, post-tool, prompt) or a native event name
-tools = ["Bash"]            # optional: tool names; an event naming another tool is skipped
+tools = ["Bash"]            # optional, non-empty: tool names; an event naming another tool is skipped
 field = "command"           # command | file_path | prompt
 contains = ["rm ", "git push"]   # substring triggers
 regex = ["^sudo[[:space:]]"]     # POSIX extended regex triggers
@@ -100,7 +100,11 @@ skip_stdout = ""            # optional: the stdout of a skip, the hook's reply t
   set) it requires that exact name. A v0.2 entry (`event = "PreToolUse"`, no `runtime`) keeps its meaning.
 - An entry needs `field` and at least one non-empty string in `contains` or `regex`. An entry whose trigger lists
   are both empty or absent is invalid, so (by step 3) its hook always runs until triggers are added; `hookc check`
-  reports it.
+  reports it. `tools`, when present, needs at least one non-empty name: `tools = []` would skip every tool call, so
+  it makes the config invalid.
+- A `regex` matches when it matches under either reading: whole string (`^` and `$` at the ends, `.` and `[^x]`
+  cross newlines) or per line (`REG_NEWLINE`: `^` and `$` also at each newline). `^sudo[[:space:]]` matches
+  `true\nsudo rm -rf /`. A regexec error (out of memory included) runs the hook.
 - TOML subset: `[name]` tables (bare or quoted names), `key = "basic"` or `'literal'` strings, arrays of strings
   (multi-line, trailing comma), `#` comments. Anything else, an unknown key or runtime, a duplicate key or table,
   or a regex that does not compile makes the whole config invalid, as does a file over 1 MiB.
@@ -128,7 +132,8 @@ differ from the real hook's.
 - argv after `--` goes to `execvp`. Nothing after `--`, or no `--`: usage on stderr, exit 1 (there is no hook to run).
 - stdin bytes are handed over through a pipe. The parent writes what fits without blocking (O_NONBLOCK); a forked
   writer child writes the rest, then copies any stdin hookc did not read (the tail of an oversized payload), so the
-  real hook reads byte-identical input in every case.
+  real hook reads byte-identical input in every case. SIGCHLD is the default disposition across that fork, so a
+  caller that ignores SIGCHLD cannot make the writer's status unreadable; the hook gets the caller's disposition.
 - `execvp` failure: message on stderr, exit 127 when the command is not found and 126 otherwise, as a shell would.
 
 ## Other modes
@@ -146,7 +151,8 @@ differ from the real hook's.
 - `hookc init [--runtime R] [-c path]`: reads every runtime's hook configs (or R's), writes a starter `hookc.toml`
   (refuses to overwrite), one entry per distinct (runtime, event, matcher, command) for hooks on events that have a
   row and are not already gated by hookc, with empty triggers. It prints, per hook, the command line to change by
-  hand (`-` old, `+` new). It never writes a runtime's config.
+  hand (`-` old, `+` new). It never writes a runtime's config. Settings text in its comments has every control
+  byte written as a space, so no settings value can start a line of the written config.
 - Entry names: the last word of the command holding a `/` or `.` (else the last word), its directory and extension
   removed, each run of characters outside `[A-Za-z0-9_-]` turned into one `_` (none added at the start, trailing `_` dropped; `hook` if nothing is left); a name already taken by an earlier hook gets
   `-2`, `-3`, ... in reading order. A command already of the form `hookc [-c path] <name> -- ...` keeps `<name>`.
