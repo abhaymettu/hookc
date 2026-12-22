@@ -591,6 +591,9 @@ def security_regexec(s):
     if sanitized(s.hookc):
         print("note: C193 RLIMIT_AS sweep not run, an ASan build cannot start under a small RLIMIT_AS; `make test` runs it")
         return
+    if sys.platform == "darwin":
+        print("note: C193 RLIMIT_AS sweep not run, macOS refuses a lower RLIMIT_AS; the Linux job runs it")
+        return
     silent = [mib for mib in range(8, 65, 2) if gate(s, cfg, "g", cmd, preexec=address_limit(mib))[0] == 0]
     s.check(not silent, "C193 regexec error under RLIMIT_AS runs the hook (8 to 64 MiB sweep)",
             f"silent skip at RLIMIT_AS MiB {silent}")
