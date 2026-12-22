@@ -13,7 +13,7 @@ Native tools for the path between a coding agent and its model. One C99 binary, 
 
 ## Measured
 
-`make bench`: 200 runs per row (40 per log in the 12-log suite), wall time including process spawn. Linux: 8 vCPU AMD EPYC VPS. macOS: M4 Pro. Inputs come from a seeded generator, so every byte count is identical on both machines. Full tables: [`benchmarks/`](benchmarks/).
+`make bench`: 200 runs per row (40 per log in the 12-log suite), wall time including process spawn. Linux: 8 vCPU AMD EPYC VPS. macOS: M4 Pro. Inputs come from a seeded generator, so every byte count is identical on both machines. Full tables: [`benchmarks/`](benchmarks/), with [two clean 4 vCPU machines](benchmarks/results-linux-clean-20261222.md) beside them.
 
 Gate, a no-match pre-tool shell-command guard on a Claude Code payload:
 
@@ -195,7 +195,7 @@ hookc is correct for a hook that gives one fixed reply (exit 0, stdout equal to 
 
 ## Tests
 
-`make test` runs 20,347 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md):
+`make test` runs a little over 20,000 checks, each naming a claim in [`docs/CLAIMS.md`](docs/CLAIMS.md). The exact count moves by a few with the platform, the sanitizer build and `--no-latency`; the last line it prints is the count for your run:
 
 - Gate: 291 payloads through four reference hooks, directly and through hookc; exit code, stdout and stderr byte-identical on all 1,164 pairs. Each hook writes a sentinel when it runs, checked against an independent Python model of the decision order.
 - Runtimes: 280 golden payloads, each in one runtime's documented shape, through 15 reference hooks that read those shapes, with each entry's `runtime` set and with it detected: 8,400 gated runs, byte-identical to the hook run directly, sentinel checked against the model. Its first run caught a fixture entry whose `tools` left out a tool its hook acts on.

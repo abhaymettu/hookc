@@ -342,7 +342,7 @@ C167 [parameter] Trigger matching uses substrings and POSIX extended regular exp
 
 C168 [parameter] hookc supports macOS and Linux and does not support Windows. | source: README.md, Limits | wrong if: either supported platform is absent or Windows is represented as supported.
 
-C169 [quantity] `make test` runs 20,345 checks, each naming a claim in docs/CLAIMS.md. | source: README.md, Tests | wrong if: the check count differs or checks do not name claim IDs.
+C169 [quantity] `make test` runs over 20,000 checks, each naming a claim in docs/CLAIMS.md. | source: README.md, Tests | wrong if: the check count is 20,000 or lower, or checks do not name claim IDs.
 
 C170 [control] The reported gate suite uses 291 payloads through four reference hooks, directly and through hookc, with exit code, stdout and stderr byte-identical on all 1,164 pairs and sentinel behavior checked against an independent Python model. | source: README.md, Tests | wrong if: the payload, hook or pair counts differ, byte equality is incomplete, or the independent sentinel check is absent.
 
@@ -416,7 +416,7 @@ C164 manual: Makefile `install: all` copies hookc and hook-bench to $(PREFIX)/bi
 
 C168 manual: platform scope; CI runs Linux and macOS, nothing builds for Windows.
 
-C169 manual: the README count is the "N passed" line `make test` prints at the release commit.
+C169 manual: the "N passed" line `make test` prints is above 20,000.
 
 C173 manual: README, flow diagram and DESIGN.md now all say under 2 ms, the measured p50 (C151); C133 bounds it in the suite.
 
